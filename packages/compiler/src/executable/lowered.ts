@@ -183,10 +183,19 @@ function mapProbeRoots(
   probe: FrontendInputProbe,
   roots: readonly SerializedFileRoot[],
 ): FrontendInputProbe {
+  if (probe.op === "host") return probe;
+  // A directory probe can name the checkout root itself, without the
+  // separator that distinguishes its descendants from sibling checkouts.
+  const path = (value: string) => {
+    for (const { from, to } of roots) {
+      if (from.length > 1 && value === from.slice(0, -1)) return to.slice(0, -1);
+    }
+    return mapFileRoot(value, roots);
+  };
   const mapped = { ...probe } as FrontendInputProbe;
-  if (typeof mapped.path === "string") mapped.path = mapFileRoot(mapped.path, roots);
+  if (typeof mapped.path === "string") mapped.path = path(mapped.path);
   if (mapped.op === "realpath" && typeof mapped.target === "string")
-    mapped.target = mapFileRoot(mapped.target, roots);
+    mapped.target = path(mapped.target);
   return mapped;
 }
 

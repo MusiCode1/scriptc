@@ -9,13 +9,21 @@
 // prepareExecutableModule, with the internal reuse switch on and off, and
 // requires the same diagnostics and the same island reloads from both — with
 // the first load once instead of once per round.
-import { appendFileSync, copyFileSync, cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  appendFileSync,
+  copyFileSync,
+  cpSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { prepareExecutableModule } from "../src/executable/prepare.js";
 import { islandCheckpoint } from "../src/executable/island-checkpoint.js";
-import { FrontendInputTracker } from "../src/frontend/input-tracker.js";
+import { FrontendInputTracker, trackedReadFile } from "../src/frontend/input-tracker.js";
 import { runFrontend, type FrontendFactory } from "../src/frontend/pipeline.js";
 import { loadProgram } from "../src/frontend/program-node.js";
 
@@ -131,3 +139,50 @@ test("a stopped build restarts at its saved retry only while the inputs match", 
   appendFileSync(join(cacheDir, files[0]!), "corrupt");
   expect(islandCheckpoint(dir, { entry }, new FrontendInputTracker()).load()).toBeUndefined();
 }, 600_000);
+
+test("portable retries recheck copied inputs and relocate package and module paths", () => {
+  const dir = mkdtempSync(join(tmpdir(), "scriptc-portable-"));
+  scratch.push(dir);
+  const from = join(dir, "first");
+  const to = join(dir, "copy");
+  cpSync(join(repoRoot, "tests/corpus/6829-node-island-declared-types"), from, { recursive: true });
+  const tracker = new FrontendInputTracker();
+  const entry = join(from, "main.ts");
+  tracker.runSynchronous(() => expect(trackedReadFile(entry)).not.toBeNull());
+  const pkg = {
+    name: "schemakit",
+    version: "1",
+    dir: join(from, "node_modules/schemakit"),
+    class: "gap",
+    reason: "test",
+  };
+  const islands = new Map([[pkg.name, pkg]]);
+  const load = () =>
+    islandCheckpoint(dir, { entry: join(to, "main.ts") }, new FrontendInputTracker(), to).load();
+  vi.stubEnv("SCRIPTC_ISLAND_CHECKPOINT", "portable");
+  try {
+    expect(
+      islandCheckpoint(dir, { entry }, tracker, from).save({
+        round: 2,
+        islands,
+        retryFences: false,
+        fenceFallback: islands,
+        modules: new Map([
+          [entry, { file: entry, class: "gap", reason: "test", decision: "auto" }],
+        ]),
+      }),
+    ).toBe(true);
+    renameSync(from, to);
+    const saved = load();
+    expect(saved?.islands.get(pkg.name)?.dir).toBe(join(to, "node_modules/schemakit"));
+    expect(saved?.fenceFallback?.get(pkg.name)?.dir).toBe(join(to, "node_modules/schemakit"));
+    expect(saved?.modules.get(join(to, "main.ts"))?.file).toBe(join(to, "main.ts"));
+    vi.stubEnv("SCRIPTC_SHAPE_OVERLAY", "1");
+    expect(load()).toBeUndefined();
+    vi.stubEnv("SCRIPTC_SHAPE_OVERLAY", undefined);
+    appendFileSync(join(to, "main.ts"), "\nconsole.log(42);");
+    expect(load()).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

@@ -1358,7 +1358,8 @@ async function prepareExecutableInput(
       ? await nodeUnitStore(entryPath, opts, ffi, buildPlatform)
       : null;
   const checkpointRoot =
-    process.env["SCRIPTC_ISLAND_CHECKPOINT"] === "1" &&
+    (process.env["SCRIPTC_ISLAND_CHECKPOINT"] === "1" ||
+      process.env["SCRIPTC_ISLAND_CHECKPOINT"] === "portable") &&
     opts.fromLowered === undefined &&
     provenanceSources() === null
       ? await prepareBuildCacheRoot(buildCacheRoot())

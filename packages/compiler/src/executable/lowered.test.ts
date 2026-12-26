@@ -479,3 +479,30 @@ test("the same tree lowered from two roots writes the same IR and identity", asy
     for (const root of roots) rmSync(root, { recursive: true, force: true });
   }
 }, 120_000);
+
+test("relocates directory and realpath probes for the source root itself", () => {
+  const program = decodeLoweredProgram(readFileSync(lowered), { entryPath: entry });
+  const { mod, sourceTexts } = program.rest();
+  const manifest = program.manifest!;
+  const from = join(project, "src");
+  const to = join(project, "dest");
+  const sibling = from + "-sibling";
+  const bytes = encodeLoweredProgram(
+    { ok: true, mod, sourceTexts, stats: manifest.stats, warnings: manifest.warnings },
+    manifest,
+    {
+      version: 1,
+      stable: true,
+      probes: [
+        { op: "kind", path: from, kind: "directory" },
+        { op: "realpath", path: from, target: from },
+        { op: "kind", path: sibling, kind: "missing" },
+      ],
+    },
+  );
+  expect(decodeLoweredProgram(bytes, { entryPath: join(to, "main.ts") }).inputs?.probes).toEqual([
+    { op: "kind", path: to, kind: "directory" },
+    { op: "realpath", path: to, target: to },
+    { op: "kind", path: sibling, kind: "missing" },
+  ]);
+});
