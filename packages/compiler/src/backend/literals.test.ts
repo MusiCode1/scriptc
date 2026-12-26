@@ -34,6 +34,9 @@ test("octal and LLVM escapes cover every byte without ambiguous suffixes", () =>
   expect(llvmBytes(bytes)).toBe(expected + "\\00");
   expect(llvmBytes(bytes, false)).toBe(expected);
   expect(llvmBytes(new Uint8Array())).toBe("\\00");
+  const large = Uint8Array.from({ length: 65537 }, (_, i) => i & 255);
+  expect(llvmBytes(large, false)).toBe(expected.repeat(256) + "\\00");
+  expect(llvmBytes(large)).toBe(expected.repeat(256) + "\\00\\00");
 });
 
 test("metadata strings preserve UTF-8 replacement, embedded NUL and quotes", () => {

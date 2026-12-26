@@ -9,14 +9,30 @@ export function octalByte(value: number): string {
   );
 }
 
+const LLVM_BYTE = Array.from({ length: 256 }, (_, byte) =>
+  byte >= 0x20 && byte < 0x7f && byte !== 0x22 && byte !== 0x5c
+    ? String.fromCharCode(byte)
+    : "\\" + unsignedHex(byte).padStart(2, "0").toUpperCase(),
+);
+
 /** LLVM byte-string contents, without quotes or the c prefix. */
 export function llvmBytes(bytes: Uint8Array, nulTerminated = true): string {
+  // Embedded module trees can be tens of MiB. Flatten each chunk before
+  // appending it so the output doesn't retain one string node per byte.
+  const chunkSize = 16384;
   let out = "";
-  for (const byte of bytes) {
-    out +=
-      byte >= 0x20 && byte < 0x7f && byte !== 0x22 && byte !== 0x5c
-        ? String.fromCharCode(byte)
-        : "\\" + unsignedHex(byte).padStart(2, "0").toUpperCase();
+  if (bytes.length < chunkSize) {
+    for (const byte of bytes) out += LLVM_BYTE[byte]!;
+  } else {
+    const chunk: string[] = [];
+    for (const byte of bytes) {
+      chunk.push(LLVM_BYTE[byte]!);
+      if (chunk.length === chunkSize) {
+        out += chunk.join("");
+        chunk.length = 0;
+      }
+    }
+    out += chunk.join("");
   }
   return nulTerminated ? out + "\\00" : out;
 }
