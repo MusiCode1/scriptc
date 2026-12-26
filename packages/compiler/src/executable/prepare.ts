@@ -231,6 +231,10 @@ interface RoundRetry {
  * fence-growth fold off to compare the merged round with the two-round
  * sequence it replaces. */
 export interface PrepareRoundOptions {
+  checkpoint?: {
+    load(): IslandRetry | undefined;
+    save(retry: IslandRetry): boolean;
+  };
   reuseFirstLoad?: boolean;
   foldFenceGrowth?: boolean;
 }
@@ -251,6 +255,8 @@ interface PrepareInputs {
 }
 
 /** The islands, modules and fence rule the next round retries with. */
+export type IslandRetry = Omit<RoundRequest, "unitStore"> & { round: number };
+
 interface RoundRequest {
   islands: ReadonlyMap<string, IslandPackage>;
   modules: ReadonlyMap<string, IslandModule>;
@@ -338,6 +344,14 @@ function prepareRounds(
     unitStore,
     fenceFallback: null,
   };
+  const checkpoint = roundOptions.checkpoint;
+  const saved = checkpoint?.load();
+  if (saved) {
+    const { round, ...retry } = saved;
+    state.round = round;
+    request = { ...retry, unitStore };
+    traceIslandRound(`resumed round ${round}`);
+  }
   // The fence retry a compiling build asked for: its attempts run in order
   // and the first that compiles replaces the build that asked for them. An
   // attempt that retries starts its own round chain; its failure ends the
@@ -347,6 +361,14 @@ function prepareRounds(
     const outcome = prepareRound(state, inputs, request);
     if (outcome.kind === "retry") {
       request = outcome.request;
+      // A speculative fence attempt needs the previous prepared program to
+      // fall back to. Keep the last independent retry until it settles.
+      if (checkpoint && fence === null) {
+        const { unitStore: _store, ...retry } = request;
+        if (checkpoint.save({ ...retry, round: state.round })) {
+          traceIslandRound(`saved round ${state.round}`);
+        }
+      }
       continue;
     }
     if (outcome.kind === "failed") {

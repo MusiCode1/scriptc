@@ -9,11 +9,13 @@
 // prepareExecutableModule, with the internal reuse switch on and off, and
 // requires the same diagnostics and the same island reloads from both — with
 // the first load once instead of once per round.
-import { copyFileSync, cpSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { prepareExecutableModule } from "../src/executable/prepare.js";
+import { islandCheckpoint } from "../src/executable/island-checkpoint.js";
+import { FrontendInputTracker } from "../src/frontend/input-tracker.js";
 import { runFrontend, type FrontendFactory } from "../src/frontend/pipeline.js";
 import { loadProgram } from "../src/frontend/program-node.js";
 
@@ -71,4 +73,61 @@ test("island rounds after the first reuse the no-island load and decide the same
   expect(on.reloads).toBe(off.reloads);
   expect(on.ok).toBe(off.ok);
   expect(on.diagnostics).toEqual(off.diagnostics);
+}, 600_000);
+
+test("a stopped build restarts at its saved retry only while the inputs match", () => {
+  const dir = mkdtempSync(join(tmpdir(), "scriptc-resume-"));
+  scratch.push(dir);
+  const src = join(dir, "project");
+  cpSync(join(repoRoot, "tests/corpus/6829-node-island-declared-types"), src, { recursive: true });
+  const entry = join(src, "main.ts");
+  function run(stop = false) {
+    const tracker = new FrontendInputTracker();
+    const cache = islandCheckpoint(dir, { entry }, tracker);
+    const rounds: number[] = [];
+    const result = tracker.runSynchronous(() =>
+      prepareExecutableModule(
+        entry,
+        { outPath: join(src, "main"), outDir: src },
+        null,
+        process.platform,
+        (path, npmStatic, externalTypes, libraryNpmStatic, options) =>
+          runFrontend(path, loadProgram, npmStatic, externalTypes, libraryNpmStatic, options),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          checkpoint: {
+            load() {
+              const saved = cache.load();
+              rounds.push(saved?.round ?? 1);
+              return saved;
+            },
+            save(retry) {
+              expect(cache.save(retry)).toBe(true);
+              rounds.push(retry.round);
+              if (stop) throw new Error("interrupted");
+              return true;
+            },
+          },
+        },
+      ),
+    );
+    expect(result.ok).toBe(true);
+    return rounds;
+  }
+  expect(() => run(true)).toThrow("interrupted");
+  expect(run()).toEqual([2]);
+  expect(
+    islandCheckpoint(dir, { entry, strict: true }, new FrontendInputTracker()).load(),
+  ).toBeUndefined();
+  appendFileSync(entry, "\nconsole.log(123);\n");
+  expect(run()).toEqual([1, 2]);
+  const cacheDir = join(dir, "island-rounds-v1");
+  const files = readdirSync(cacheDir);
+  expect(files).toHaveLength(1);
+  appendFileSync(join(cacheDir, files[0]!), "corrupt");
+  expect(islandCheckpoint(dir, { entry }, new FrontendInputTracker()).load()).toBeUndefined();
 }, 600_000);

@@ -246,6 +246,7 @@ import {
   type EarlyExecutableCacheOptions,
   type EarlyExecutableNativeFeatures,
 } from "./executable/executable-cache.js";
+import { islandCheckpoint } from "./executable/island-checkpoint.js";
 import { compilerImplementationIdentity } from "./library/compiler-self-identity.js";
 
 export const VERSION = "0.0.1";
@@ -1342,6 +1343,7 @@ async function prepareExecutableInput(
   ffi: FfiProfile | null,
   buildPlatform: string,
   timing: CompilationTiming,
+  frontendInputs: FrontendInputTracker,
   warningSink?: CompileWarningSink,
 ): Promise<PreparedExecutable | CompileRequestResult> {
   const outputKind = opts.outputKind ?? "exe";
@@ -1354,6 +1356,12 @@ async function prepareExecutableInput(
   const unitStore =
     opts.fromLowered === undefined
       ? await nodeUnitStore(entryPath, opts, ffi, buildPlatform)
+      : null;
+  const checkpointRoot =
+    process.env["SCRIPTC_ISLAND_CHECKPOINT"] === "1" &&
+    opts.fromLowered === undefined &&
+    provenanceSources() === null
+      ? await prepareBuildCacheRoot(buildCacheRoot())
       : null;
   const frontend = (): PreparedExecutableModule | CompileFailure => {
     const services = beginCompileServices();
@@ -1368,6 +1376,22 @@ async function prepareExecutableInput(
         new Map(),
         true,
         unitStore,
+        new Map(),
+        checkpointRoot
+          ? {
+              checkpoint: islandCheckpoint(
+                checkpointRoot,
+                {
+                  entry: resolve(entryPath),
+                  options: loweringOptions(opts),
+                  ffi,
+                  buildPlatform,
+                  compilerIdentity,
+                },
+                frontendInputs,
+              ),
+            }
+          : {},
       );
     } finally {
       endCompileServices(services);
@@ -1377,21 +1401,22 @@ async function prepareExecutableInput(
   // place of, what the frontend prepares. Its compiler is what the
   // executable cache keys a build of the compiler by: the package's content,
   // the checker and the Node release that runs them.
-  const compilerIdentity = usesLoweredProgram(opts)
-    ? createHash("sha256")
-        .update(
-          JSON.stringify({
-            implementation: (
-              await compilerImplementationIdentity(false, undefined, {
-                ignoreInstalledPackages: true,
-              })
-            ).digest,
-            node: process.version,
-            ...checkerContentField(),
-          }),
-        )
-        .digest("hex")
-    : "";
+  const compilerIdentity =
+    checkpointRoot || usesLoweredProgram(opts)
+      ? createHash("sha256")
+          .update(
+            JSON.stringify({
+              implementation: (
+                await compilerImplementationIdentity(false, undefined, {
+                  ignoreInstalledPackages: true,
+                })
+              ).digest,
+              node: process.version,
+              ...checkerContentField(),
+            }),
+          )
+          .digest("hex")
+      : "";
   const prepared = prepareLoweredProgram(
     entryPath,
     opts,
@@ -1868,7 +1893,15 @@ async function prepareExecutableInputInChild(
     await rm(resultPath, { force: true });
   }
   if (result.kind === "failed")
-    return prepareExecutableInput(entryPath, opts, ffi, buildPlatform, timing, warningSink);
+    return prepareExecutableInput(
+      entryPath,
+      opts,
+      ffi,
+      buildPlatform,
+      timing,
+      frontendInputs,
+      warningSink,
+    );
   timing("frontend-process");
   for (const probe of result.frontend.probes) frontendInputs.record(probe);
   if (!result.frontend.stable) frontendInputs.markUnstable(result.frontend.unstable);
@@ -1956,6 +1989,7 @@ export async function runFrontendProcess(requestPath: string, resultPath: string
         ffi,
         request.buildPlatform,
         compilationTiming(request.timing),
+        frontendInputs,
         warnings,
       ),
     );
@@ -2604,7 +2638,15 @@ async function compileTracked(
           frontendInputs,
           warningSink,
         )
-      : await prepareExecutableInput(entryPath, opts, ffi, buildPlatform, timing, warningSink);
+      : await prepareExecutableInput(
+          entryPath,
+          opts,
+          ffi,
+          buildPlatform,
+          timing,
+          frontendInputs,
+          warningSink,
+        );
   if ("ok" in prepared) return prepared;
   const buildSources: BuildSources = {
     llvmPath: prepared.llvmPath,
