@@ -117,6 +117,7 @@ export class FrontendServices {
    * cache needs no weak key to be released with the build (see
    * `npm-static-ladder.ts`). */
   readonly npmStaticLadder: Ladder = new Map();
+  parallelEarlyErrors?: typeof import("./early-errors.js").earlyErrorDiagnostics7;
 
   constructor(
     private readonly createApi: Ts7ApiFactory,

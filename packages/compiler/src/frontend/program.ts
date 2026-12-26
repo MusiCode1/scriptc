@@ -760,6 +760,7 @@ export interface TypeWorldDifferences {
 }
 
 export interface LoadResult {
+  services?: FrontendServices;
   program: ts.Program;
   entry: ts.SourceFile;
   /** Shape inference's overlay state for this load (restored before its
@@ -9417,6 +9418,20 @@ function preflightStructure7(load: LoadResult): PreflightStructure {
   };
 }
 
+function preflightTimer() {
+  if (process.env["SCRIPTC_TIMING"] !== "1") return (_phase: string) => {};
+  let start = performance.now();
+  return (phase: string) => {
+    const now = performance.now();
+    process.stderr.write(
+      "scriptc preflight " +
+        JSON.stringify({ phase, phase_ms: Math.round((now - start) * 10) / 10 }) +
+        "\n",
+    );
+    start = now;
+  };
+}
+
 /** The whole preflight for one load: the tsc gate, the module graph walk and
  * every diagnostic they report, in report order. The structure is memoized,
  * so a caller that asked for the order first (checkModuleOrder) pays for the
@@ -9430,10 +9445,14 @@ function preflight7(load: LoadResult): {
   dynamicImportRejections?: ReadonlyMap<ts.SourceFile, StartupCrash>;
   admittedOpinions: readonly AdmittedOpinion[];
 } {
+  const mark = preflightTimer();
   registerWorkspaceEdges(load);
+  mark("workspace");
   const gate = preflightGate7(load);
+  mark("gate");
   const structure = preflightStructure(load);
-  const { diags, startupCrash } = preflightDiagnostics7(load, structure, gate.diags);
+  mark("structure");
+  const { diags, startupCrash } = preflightDiagnostics7(load, structure, gate.diags, mark);
   return {
     diags,
     moduleOrder: structure.order,
@@ -9453,6 +9472,7 @@ function preflightDiagnostics7(
   load: LoadResult,
   structure: PreflightStructure,
   gate: ScrDiagnostic[],
+  mark: (phase: string) => void,
 ): { diags: ScrDiagnostic[]; startupCrash: StartupCrash | null } {
   const { program, entry } = load;
   const order = structure.order;
@@ -9489,10 +9509,14 @@ function preflightDiagnostics7(
   // ECMAScript early errors the TypeScript checker does not model (plan
   // §7.7 D-4): a JavaScript source the spec makes a SyntaxError fails here,
   // before any lowering, exactly where a tsc parse error fails.
-  diags.push(...earlyErrorDiagnostics7(order, (sf) => isNodeEsmFile7(sf, program)));
+  mark("link-and-writes");
+  const early = load.services?.parallelEarlyErrors ?? earlyErrorDiagnostics7;
+  diags.push(...early(order, (sf) => isNodeEsmFile7(sf, program)));
+  mark("early-errors");
   // A void-typed call's result read as a value: Node answers the callee's
   // value where the call carries none (the denylist-predicate class).
   diags.push(...voidCallResultReadDiags7(program, order));
+  mark("void-calls");
   return { diags, startupCrash: startupCrash ?? attributeCrash ?? linkCrash };
 }
 

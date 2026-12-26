@@ -1,3 +1,4 @@
+import { parallelEarlyErrors } from "./early-errors-node.js";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -53,7 +54,7 @@ function nodeComptimeEvaluator(): ComptimeEvaluator {
 }
 
 export function createNodeFrontendServices(): FrontendServices {
-  return new FrontendServices(
+  const services = new FrontendServices(
     (options) => new Ts7Api(options),
     process.cwd(),
     nodeComptimeEvaluator(),
@@ -68,6 +69,9 @@ export function createNodeFrontendServices(): FrontendServices {
         createRequire(pathToFileURL(fromFile)).resolve.paths(specifier),
     },
   );
+  if (Number(process.env["SCRIPTC_FRONTEND_WORKERS"]) > 1)
+    services.parallelEarlyErrors = parallelEarlyErrors;
+  return services;
 }
 
 let shared: FrontendServices | undefined;

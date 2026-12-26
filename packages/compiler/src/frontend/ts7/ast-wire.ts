@@ -194,6 +194,10 @@ export class AstWireFile {
     { readonly nodes: readonly number[]; readonly ordered: boolean }
   >();
 
+  copyBytes(): Uint8Array {
+    return new Uint8Array(this.bytes);
+  }
+
   constructor(private readonly bytes: Uint8Array) {
     astBounds(bytes, 0, HEADER_SIZE);
     const metadata = astU32(bytes, HEADER_OFFSET_METADATA);
