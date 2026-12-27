@@ -32,6 +32,7 @@ import { literalValues } from "../literal-values.js";
 import { functionCanReturnUndefined } from "../function-completion.js";
 import { PoisonError, dynFallbackType, neverTaintedJsType, newFnCtx } from "./lowerer.js";
 import { reportRefusedMemberUse, type RefusedClassMember } from "./class-member-refusals.js";
+import { jsHoldsMixedClassConstructors } from "./expressions/array-literals.js";
 import { tryLowerExpression } from "./expressions/try-lower-expression.js";
 import { findGenericMethodOn, storedClassValueType, type ClassInfo } from "./lower-classes.js";
 import { nsPathPrefix } from "./lower-namespaces.js";
@@ -3632,13 +3633,17 @@ export function implicitCallInstance(
       const mapped =
         (neverTaintedJsType(lowerer, arg, t) ? null : lowerer.mapTypeOf(t)) ??
         dynFallbackType(lowerer, arg, t);
+      // TypeScript can infer the first constructor's type for unrelated
+      // classes. An untyped JS parameter must retain each class's identity.
       if (
-        isJsSourceFile(ts.getSourceFileOfNode(arg)) &&
         ts.isArrayLiteralExpression(arg) &&
         mapped?.kind === "array" &&
         (mapped.elem.kind === "classval" ||
           (mapped.elem.kind === "union" &&
-            lowerer.unions.get(mapped.elem.unionId)?.arms.every((arm) => arm.kind === "classval")))
+            lowerer.unions
+              .get(mapped.elem.unionId)
+              ?.arms.every((arm) => arm.kind === "classval"))) &&
+        (isJsSourceFile(ts.getSourceFileOfNode(arg)) || jsHoldsMixedClassConstructors(lowerer, arg))
       ) {
         argTypes.set(sym, lowerer.checker.getUnknownType());
         shapes.push({ type: DYN, mode: "required" });

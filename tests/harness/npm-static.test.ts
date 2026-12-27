@@ -1185,7 +1185,9 @@ module.exports = { AuthEmitter };
         runBinary(process.execPath, [entry]),
         runBinary(result.binaryPath, []),
       ]);
-      expect(reference.stdout.toString()).toBe("base:inherited\nbase:own\ntrue\nsecond:detached\n");
+      expect(reference.stdout.toString()).toBe(
+        "base:inherited\nbase:own\ntrue\nsecond:detached\nfirst,second\nsecond,first,second\nfirst,child\n",
+      );
       expect(native.stdout).toEqual(reference.stdout);
       expect(comparableStderr(native.stderr)).toEqual(reference.stderr);
       expect(native.exitCode).toBe(reference.exitCode);
