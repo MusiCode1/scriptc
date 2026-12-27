@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import { createSyntaxCache } from "./syntax-cache-node.js";
 import {
   createNodeFrontendServices,
   beginCompileServices,
@@ -184,6 +185,34 @@ test("disk syntax entries respect the text and recover from a damaged package tr
     expect(read(first)).toBe(first);
     expect(read("export const n = 2;")).toBe("export const n = 2;");
   } finally {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("disk syntax entries follow the parser bytes across installations", () => {
+  const dir = mkdtempSync(join(tmpdir(), "scriptc-parser-copy-"));
+  vi.stubEnv("SCRIPTC_CACHE_DIR", dir);
+  vi.stubEnv("SCRIPTC_SYNTAX_CACHE", "1");
+  const services = createNodeFrontendServices();
+  try {
+    const path = join(dir, "lib.ts");
+    const source = "export const message = 'hello';";
+    const tree = services.parse(path, source, "ts");
+    const first = join(dir, "first");
+    const second = join(dir, "second");
+    writeFileSync(first, "parser-a");
+    writeFileSync(second, "parser-a");
+    createSyntaxCache(() => first)!.write(path, source, tree, 0);
+    const copied = createSyntaxCache(() => second)!;
+    expect(copied.read(path, source)?.text).toBe(source);
+    expect(copied.read(path, source + " ")).toBeUndefined();
+    expect(copied.read(join(dir, "other.ts"), source)).toBeUndefined();
+    writeFileSync(second, "parser-b");
+    expect(createSyntaxCache(() => second)!.read(path, source)).toBeUndefined();
+    expect(createSyntaxCache(() => first)!.read(path, source)?.text).toBe(source);
+  } finally {
+    services.close();
     vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
   }

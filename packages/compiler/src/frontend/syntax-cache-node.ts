@@ -3,11 +3,11 @@ import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, statSyn
 import { join } from "node:path";
 import { AstFile } from "./ts7/ast-node.js";
 import type { SyntaxCache } from "./ts7/source-parser.js";
-import { checkerExecutableIdentity } from "./ts7/lib-diagnostics.js";
 
 const limit = 16 * 1024 * 1024;
 const counters = () => ({
   hits: 0,
+  preexistingEntries: 0,
   misses: 0,
   writes: 0,
   errors: 0,
@@ -22,10 +22,14 @@ export function createSyntaxCache(executable: () => string): SyntaxCache | undef
   const root = process.env["SCRIPTC_CACHE_DIR"] ?? "";
   if (!root || process.env["SCRIPTC_SYNTAX_CACHE"] !== "1") return undefined;
   const stats = { workspace: counters(), dependencies: counters() };
+  // Count each key found on disk once, excluding entries this parser wrote.
+  const seen = new Set<string>();
   const layer = (path: string) => (path.includes("/node_modules/") ? "dependencies" : "workspace");
   let checker: string | undefined;
   function entry(path: string, source: string) {
-    checker ??= checkerExecutableIdentity(executable());
+    // Identical parser binaries in separate installs produce the same detached
+    // syntax tree. The source path still belongs to the tree itself.
+    checker ??= createHash("sha256").update(readFileSync(executable())).digest("hex");
     const key = createHash("sha256")
       .update(JSON.stringify([checker, path]))
       .update(source, "utf16le")
@@ -58,6 +62,10 @@ export function createSyntaxCache(executable: () => string): SyntaxCache | undef
           return undefined;
         }
         c.hits++;
+        if (!seen.has(key)) {
+          seen.add(key);
+          c.preexistingEntries++;
+        }
         c.misses--;
         return tree;
       } catch {
@@ -83,6 +91,7 @@ export function createSyntaxCache(executable: () => string): SyntaxCache | undef
         tmp = file + "." + randomUUID();
         writeFileSync(tmp, Buffer.concat([digest(key, data), data]), { flag: "wx", mode: 0o600 });
         renameSync(tmp, file);
+        seen.add(key);
         c.writes++;
         c.writtenBytes += data.length + 32;
       } catch {
