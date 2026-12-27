@@ -1,4 +1,4 @@
-import { PassThrough, Readable, Writable, pipeline } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { Effect } from "effect";
 
 const sink = new Writable({
@@ -13,6 +13,5 @@ function drain(source: Readable, target: NodeJS.WritableStream): void {
 const loose: any = new PassThrough();
 const through: PassThrough = loose;
 through.end();
-void pipeline;
 drain(Readable.from(["a", "b"]), sink);
 console.log(Effect.runSync(Effect.succeed(42)));
