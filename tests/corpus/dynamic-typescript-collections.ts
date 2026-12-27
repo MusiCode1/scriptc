@@ -24,3 +24,17 @@ function update(item: any) {
 }
 update({ value: "31" });
 update({ value: 12n });
+
+function byKey(items: any) {
+  const named = Map.groupBy(items, (row: any): string => row.name);
+  const numbered = Map.groupBy(items, (_: any, i) => i % 2);
+  console.log(named.size, named.get("b")?.length, named.get("c")?.length);
+  console.log(numbered.get(0)?.length, numbered.get(1)?.length);
+}
+byKey([{ name: "a" }, { name: "a" }, { name: "b" }]);
+function byIdentity(items: any) {
+  const groups = Map.groupBy(items, (row: any) => row);
+  console.log(groups.size, groups.get(NaN)?.length, groups.get(0)?.length, groups.get(items[4])?.length);
+}
+const item = { tag: "x" };
+byIdentity([NaN, NaN, -0, 0, item, item]);

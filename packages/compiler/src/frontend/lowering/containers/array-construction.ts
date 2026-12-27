@@ -1202,16 +1202,15 @@ export function lowerArrayFromCall(
     // The checker can narrow the argument to a string while the binding
     // keeps its nullable storage (`value.includes(x) && Array.from(value)`),
     // so the site type decides and the read is coerced to that string.
+    let src = source;
     if (
-      args.length === 1 &&
-      (source.type.kind === "string" ||
-        lowerer.mapTypeOf(lowerer.typeOf(args[0]!))?.kind === "string")
+      source.type.kind === "string" ||
+      lowerer.mapTypeOf(lowerer.typeOf(args[0]!))?.kind === "string"
     ) {
       const str = source.type.kind === "string" ? source : lowerer.coerceToExpected(source, STRING);
-      return strCharsCall(str, loc);
+      src = strCharsCall(str, loc);
+      if (args.length === 1) return src;
     }
-    let src =
-      source.type.kind === "string" && args.length === 2 ? strCharsCall(source, loc) : source;
     if (src.type.kind === "array") {
       const arrT = src.type;
       if (args.length === 1) {
@@ -1347,6 +1346,17 @@ export function lowerArrayFromCall(
     if (src.type.kind === "string" && args.length === 1) return strCharsCall(src, loc);
     if (src.type.kind === "dyn" && args.length === 1) {
       return lowerCheckedArrayFrom(lowerer, src, loc);
+    }
+    if (src.type.kind === "dyn" && args.length === 2 && !args.some(ts.isSpreadElement)) {
+      // The helper evaluates the mapper once and advances the live iterator
+      // after each callback, including when a callback mutates the source.
+      return {
+        kind: "call",
+        callee: arrayFromDirectName(lowerer, loc),
+        args: [src, lowerer.lowerExprExpecting(args[1]!, DYN), dynUndefinedExpr(loc)],
+        type: DYN,
+        loc,
+      };
     }
     // Array.from(sp): the checked-dynamic view's live pair iteration.
     if (src.type.kind === "searchParams" && args.length === 1) {

@@ -4200,7 +4200,7 @@ export function lowerDestructuringDecl(
         !isJsSourceFile(ts.getSourceFileOfNode(decl)) &&
         lowerer.anyOrigin(decl.initializer))) &&
     !firstReadsWithDefault(decl.name as ts.ObjectBindingPattern) &&
-    !hasObjectFallback(decl.initializer)
+    !isNonNullishLiteralSource(decl.initializer)
   ) {
     const spelling = sourceSpelling;
     if (spelling === null) {
@@ -14433,6 +14433,14 @@ function destrSpellingOf(rhs: ts.Expression): string | null {
   if (e.kind === ts.SyntaxKind.ThisKeyword) return "this";
   // V8 prints an awaited or yielded operand as "(intermediate value)".
   if (ts.isAwaitExpression(e) || ts.isYieldExpression(e)) return "(intermediate value)";
+  // V8 prints both operands of a nullish fallback. An unparenthesized
+  // chain has a different spelling from a nested binary expression.
+  if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
+    if (ts.isBinaryExpression(e.left)) return null;
+    const left = destrSpellingOf(e.left);
+    const right = destrSpellingOf(e.right);
+    return left !== null && right !== null ? `(${left} ?? ${right})` : null;
+  }
   // V8 prints placeholders for the test and both branches, flattening
   // unparenthesized conditionals on the right into the same chain.
   if (ts.isConditionalExpression(e)) {
@@ -14475,14 +14483,15 @@ function destrSpellingOf(rhs: ts.Expression): string | null {
   return null;
 }
 
-// Both outcomes of `value ?? { ... }` allow destructuring, even when
-// V8 cannot spell the left operand in a TypeError.
-function hasObjectFallback(rhs: ts.Expression): boolean {
+// A literal, even one containing a dynamic spread, cannot be nullish.
+// The same holds for both outcomes of `value ?? { ... }`.
+function isNonNullishLiteralSource(rhs: ts.Expression): boolean {
   const e = withoutParenthesesTypeWrappers(rhs);
-  if (!ts.isBinaryExpression(e) || e.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken)
-    return false;
-  const fallback = withoutParenthesesTypeWrappers(e.right);
-  return ts.isObjectLiteralExpression(fallback) || ts.isArrayLiteralExpression(fallback);
+  const literal =
+    ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
+      ? withoutParenthesesTypeWrappers(e.right)
+      : e;
+  return ts.isObjectLiteralExpression(literal) || ts.isArrayLiteralExpression(literal);
 }
 
 /** True for a callee V8's CallPrinter renders as the intermediate-value
@@ -14660,7 +14669,7 @@ function destructuringAssignInto(
       !checkedByInner &&
       rhs !== null &&
       !firstAssignReadsWithDefault(target) &&
-      !hasObjectFallback(rhs)
+      !isNonNullishLiteralSource(rhs)
     ) {
       const spelling =
         destrSpellingOf(rhs) ??

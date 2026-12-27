@@ -174,9 +174,9 @@ export function lowerGroupByStaticCall(
  *   }
  *   return g
  *
- * The result is dynamic; assignment to a typed slot converts through the
- * usual checked-dynamic boundary. TypeScript inputs with a native collection
- * type keep their typed helper and its fences. */
+ * A Map with a known key layout keeps that layout. Other results cross
+ * the checked-dynamic boundary on assignment. TypeScript inputs with a
+ * native collection type keep their typed helper and its fences. */
 function lowerDynamicGroupByCall(
   lowerer: Lowerer,
   call: ts.CallExpression,
@@ -186,16 +186,12 @@ function lowerDynamicGroupByCall(
   loc: SrcLoc,
 ): IrExpr | null {
   if (!isJsSourceFile(ts.getSourceFileOfNode(call)) && items.type.kind !== "dyn") return null;
-  // The checked-dynamic grouping builds a generic checked-dynamic Map. It
-  // converts to a typed result only when that result states no key/value
-  // types (`Map<any, any>`, what an untyped source's call is typed as); a
-  // result the checker types as a Map<…> keeps the typed helper and its
-  // refusal, so the program never takes a conversion the value cannot
-  // satisfy. An object result converts structurally, so it stays dynamic.
-  if (isMap) {
-    const mapped = lowerer.mapTypeOf(lowerer.typeOf(call));
-    if (mapped !== null && mapped.kind === "map") return null;
-  }
+  // Map<K, any[]> has a native key layout and dynamic groups. Accumulate
+  // in that exact layout: a generic Map handle cannot change its key type.
+  const mapped = isMap ? lowerer.mapTypeOf(lowerer.typeOf(call)) : null;
+  const result = mapped?.kind === "map" ? mapped : DYN;
+  if (result.kind === "map" && (items.type.kind !== "dyn" || result.value.kind !== "dyn"))
+    return null;
   const source =
     items.type.kind === "dyn"
       ? items
@@ -207,33 +203,43 @@ function lowerDynamicGroupByCall(
   if (ts.isSpreadElement(fNode)) return null;
   const f = lowered ?? lowerer.lowerExpr(fNode);
   if (f.type.kind !== "func" && f.type.kind !== "dyn") return null;
-  const key = `dyn.groupBy:${isMap ? "map" : "object"}:${typeKey(f.type)}`;
+  if (
+    result.kind === "map" &&
+    result.key.kind !== "dyn" &&
+    (f.type.kind !== "func" || !typeEquals(f.type.ret, result.key))
+  )
+    return null;
+  const layout = result.kind === "map" ? `:${typeKey(result)}` : "";
+  const key = `dyn.groupBy:${isMap ? "map" : "object"}:${typeKey(f.type)}${layout}`;
   let helper = lowerer.mapHofHelpers.get(key);
   if (helper === undefined) {
     helper = keyedHelperName(lowerer, isMap ? "%map.groupBy.dyn" : "%object.groupBy.dyn", key);
     lowerer.mapHofHelpers.set(key, helper);
-    lowerer.liftedFns.push(buildDynGroupByFn(lowerer, helper, f.type, isMap, loc));
+    lowerer.liftedFns.push(buildDynGroupByFn(lowerer, helper, f.type, isMap, result, loc));
   }
-  const accumulator: IrExpr = isMap
-    ? {
-        kind: "libCall",
-        fn: "dyn.construct",
-        args: [
-          {
+  const accumulator: IrExpr =
+    result.kind === "map"
+      ? { kind: "mapNew", type: result, loc }
+      : isMap
+        ? {
             kind: "libCall",
-            fn: "dyn.globalConstructor",
-            args: [{ kind: "strLit", value: "Map", type: STRING, loc }],
+            fn: "dyn.construct",
+            args: [
+              {
+                kind: "libCall",
+                fn: "dyn.globalConstructor",
+                args: [{ kind: "strLit", value: "Map", type: STRING, loc }],
+                type: DYN,
+                loc,
+              },
+              { kind: "dynArrLit", elems: [], type: DYN, loc },
+              { kind: "strLit", value: "Map", type: STRING, loc },
+            ],
             type: DYN,
             loc,
-          },
-          { kind: "dynArrLit", elems: [], type: DYN, loc },
-          { kind: "strLit", value: "Map", type: STRING, loc },
-        ],
-        type: DYN,
-        loc,
-      }
-    : { kind: "libCall", fn: "dyn.objCreateNullProto", args: [], type: DYN, loc };
-  return { kind: "call", callee: helper, args: [source, f, accumulator], type: DYN, loc };
+          }
+        : { kind: "libCall", fn: "dyn.objCreateNullProto", args: [], type: DYN, loc };
+  return { kind: "call", callee: helper, args: [source, f, accumulator], type: result, loc };
 }
 
 /** The dynamic grouping loop (lowerDynamicGroupByCall). The source is walked
@@ -241,9 +247,9 @@ function lowerDynamicGroupByCall(
  * callbacks run exactly as Node's ArrayGroupBy walks it: an array, Set or Map
  * the callback appends to groups the added entries, and entries it deletes
  * are skipped. A throwing callback closes the iterator, with return()'s own
- * error suppressed behind the callback's. The group read and write go through
- * the dynamic receiver's own stores — a Map handle's get/set for Map.groupBy
- * (SameValueZero keys, Node's Map), an own keyed read/write of the
+ * error suppressed behind the callback's. The group read and write use
+ * the native or dynamic Map's get/set for Map.groupBy (SameValueZero
+ * keys), an own keyed read/write of the
  * null-prototype object for Object.groupBy, whose key passes ToPropertyKey
  * first (symbols stay symbols, other keys stringify). */
 function buildDynGroupByFn(
@@ -251,10 +257,13 @@ function buildDynGroupByFn(
   name: string,
   fT: IrType,
   isMap: boolean,
+  result: IrType,
   loc: SrcLoc,
 ): IrFunction {
+  const keyType = result.kind === "map" ? result.key : DYN;
   const items = (): IrExpr => varRef("items.0", DYN, loc);
-  const g = (): IrExpr => varRef("g.0", DYN, loc);
+  const g = (): IrExpr => varRef("g.0", result, loc);
+  const k = (): IrExpr => varRef("k.0", keyType, loc);
   const iterator = (): IrExpr => varRef("iterator.0", DYN, loc);
   const next = (): IrExpr => varRef("next.0", DYN, loc);
   const fast = (): IrExpr => varRef("fast.0", BOOL, loc);
@@ -305,43 +314,55 @@ function buildDynGroupByFn(
           ? [first()]
           : [first(), varRef("i.0", F64, loc)];
     const call: IrExpr = { kind: "callValue", callee, args, type: fT.ret, loc };
-    return fT.ret.kind === "dyn" ? call : lowerer.coerceToExpected(call, DYN);
+    return typeEquals(fT.ret, keyType) ? call : lowerer.coerceToExpected(call, keyType);
   };
   const key: IrExpr = isMap
     ? keyOf()
     : { kind: "libCall", fn: "dyn.propertyKey", args: [keyOf()], type: DYN, loc };
   const read = (): IrExpr =>
-    isMap
-      ? {
-          kind: "dynInvoke",
-          recv: g(),
-          method: "get",
-          calleeName: "get",
-          args: [varRef("k.0", DYN, loc)],
-          type: DYN,
-          loc,
-        }
-      : { kind: "dynKeyGet", value: g(), key: varRef("k.0", DYN, loc), type: DYN, loc };
+    result.kind === "map"
+      ? { kind: "mapIntrinsic", method: "get", receiver: g(), args: [k()], type: DYN, loc }
+      : isMap
+        ? {
+            kind: "dynInvoke",
+            recv: g(),
+            method: "get",
+            calleeName: "get",
+            args: [k()],
+            type: DYN,
+            loc,
+          }
+        : { kind: "dynKeyGet", value: g(), key: k(), type: DYN, loc };
   const fresh = (): IrExpr => ({ kind: "dynArrLit", elems: [v()], type: DYN, loc });
   const store: IrStmt = {
     kind: "exprStmt",
-    expr: isMap
-      ? {
-          kind: "dynInvoke",
-          recv: g(),
-          method: "set",
-          calleeName: "set",
-          args: [varRef("k.0", DYN, loc), fresh()],
-          type: DYN,
-          loc,
-        }
-      : {
-          kind: "libCall",
-          fn: "dyn.keySetComputed",
-          args: [g(), varRef("k.0", DYN, loc), fresh()],
-          type: VOID,
-          loc,
-        },
+    expr:
+      result.kind === "map"
+        ? {
+            kind: "mapIntrinsic",
+            method: "set",
+            receiver: g(),
+            args: [k(), fresh()],
+            type: VOID,
+            loc,
+          }
+        : isMap
+          ? {
+              kind: "dynInvoke",
+              recv: g(),
+              method: "set",
+              calleeName: "set",
+              args: [k(), fresh()],
+              type: DYN,
+              loc,
+            }
+          : {
+              kind: "libCall",
+              fn: "dyn.keySetComputed",
+              args: [g(), k(), fresh()],
+              type: VOID,
+              loc,
+            },
     loc,
   };
   const push: IrStmt = {
@@ -360,7 +381,7 @@ function buildDynGroupByFn(
   const locals: IrLocal[] = [
     { id: "items.0", name: "items", type: DYN, mutable: false },
     { id: "f.0", name: "f", type: fT, mutable: false },
-    { id: "g.0", name: "g", type: DYN, mutable: true },
+    { id: "g.0", name: "g", type: result, mutable: true },
     { id: "iterator.0", name: "iterator", type: DYN, mutable: false },
     { id: "next.0", name: "next", type: DYN, mutable: false },
     { id: "fast.0", name: "fast", type: BOOL, mutable: false },
@@ -368,7 +389,7 @@ function buildDynGroupByFn(
     { id: "value.0", name: "value", type: DYN, mutable: true },
     { id: "step.0", name: "step", type: DYN, mutable: false },
     { id: "i.0", name: "i", type: F64, mutable: true },
-    { id: "k.0", name: "k", type: DYN, mutable: false },
+    { id: "k.0", name: "k", type: keyType, mutable: false },
     { id: "cur.0", name: "cur", type: DYN, mutable: false },
     { id: "close.0", name: "close", type: DYN, mutable: false },
     { id: "error.0", name: "error", type: CAUGHT, mutable: false },
@@ -378,9 +399,9 @@ function buildDynGroupByFn(
     params: [
       { localId: "items.0", name: "items", type: DYN },
       { localId: "f.0", name: "f", type: fT },
-      { localId: "g.0", name: "g", type: DYN },
+      { localId: "g.0", name: "g", type: result },
     ],
-    returnType: DYN,
+    returnType: result,
     locals,
     body: [
       {

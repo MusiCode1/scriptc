@@ -696,6 +696,7 @@ import { tryLowerExpression } from "./expressions/try-lower-expression.js";
 import {
   type ParamShape,
   type FnSig,
+  fallbackParameterType,
   funcTypeFromParamShapes,
   isThisParameter,
   paramShape,
@@ -3391,8 +3392,8 @@ function anyPiecedFuncType(lowerer: Lowerer, node: ts.Node, t: ts.Type): IrType 
   const params: IrType[] = [];
   for (const p of sig.getParameters()) {
     const pt = lowerer.checker.getTypeOfSymbolAtLocation(p, node);
-    const mapped = lowerer.mapTypeOf(pt) ?? (pt.flags & ts.TypeFlags.Any ? DYN : null);
-    if (!mapped || mapped.kind === "void") return null;
+    const mapped = fallbackParameterType(lowerer, p, pt);
+    if (!mapped) return null;
     params.push(mapped);
   }
   const retT = lowerer.checker.getReturnTypeOfSignature(sig);

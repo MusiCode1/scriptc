@@ -1120,6 +1120,25 @@ export function checkDefaultParamBodyType(
   }
 }
 
+// A signature with an unmapped 'any' part takes the fallback path. The
+// checker reports the body type for x = 1, but callers can omit that slot.
+export function fallbackParameterType(
+  lowerer: Lowerer,
+  parameter: ts.Symbol,
+  type: ts.Type,
+): IrType | null {
+  if (type.flags & ts.TypeFlags.Any) return DYN;
+  const mapped = lowerer.mapTypeOf(type);
+  if (!mapped || mapped.kind === "void") return null;
+  const decl = parameter.valueDeclaration;
+  return mapped.kind !== "dyn" &&
+    decl &&
+    ts.isParameter(decl) &&
+    (decl.initializer || decl.questionToken)
+    ? lowerer.withUndefinedArmOf(mapped)
+    : mapped;
+}
+
 /** Whether a lambda's OWN signature maps to its completed ABI position for
  * position — the contract its reads carry (mapType spells `x?: T` as the
  * `T | undefined` slot). Two positions can escape the mapped-TYPE
@@ -1140,14 +1159,9 @@ function lambdaSpellsCompletedAbi(
   const params = sig.getParameters();
   if (params.length !== funcType.params.length) return false;
   for (let i = 0; i < params.length; i++) {
-    const pTs = lowerer.checker.getTypeOfSymbol(params[i]!);
-    const slot = funcType.params[i]!;
-    if ((pTs.flags & ts.TypeFlags.Any) !== 0) {
-      if (slot.kind !== "dyn") return false;
-      continue;
-    }
-    const mappedParam = lowerer.mapTypeOf(pTs);
-    if (!mappedParam || !typeEquals(mappedParam, slot)) return false;
+    const p = params[i]!;
+    const mappedParam = fallbackParameterType(lowerer, p, lowerer.checker.getTypeOfSymbol(p));
+    if (!mappedParam || !typeEquals(mappedParam, funcType.params[i]!)) return false;
   }
   const retTs = lowerer.checker.getReturnTypeOfSignature(sig);
   if ((retTs.flags & ts.TypeFlags.Any) !== 0) return funcType.ret.kind === "dyn";

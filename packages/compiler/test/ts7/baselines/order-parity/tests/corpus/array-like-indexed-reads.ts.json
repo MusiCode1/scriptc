@@ -1,0 +1,6 @@
+{
+ "order": [
+  "<repo>/tests/corpus/array-like-indexed-reads.ts"
+ ],
+ "diags": []
+}

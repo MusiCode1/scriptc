@@ -1,4 +1,5 @@
 import { callableMemberFieldTarget } from "../callable-properties.js";
+import { isDeclBoundaryTypeNode } from "../../decl-projection.js";
 import { reboundRequireBindingOf } from "../rebindable-requires.js";
 import { reprototypedGuard } from "../reprototyped-reads.js";
 import { lowerIteratorMemberValue } from "../iterator-prototype.js";
@@ -5819,6 +5820,25 @@ export function lowerUnionProperty(
   const read =
     lowerUnionValueRead(lowerer, expr, value) ?? narrowedUnionValueRead(lowerer, expr, value);
   if (read) return read;
+  // A declared field or a field projected from a package declaration
+  // may only exist on the instance, with no native slot to read.
+  const arms = lowerer.unions.get(value.type.unionId)?.arms;
+  if (
+    ts.isIdentifier(expr.name) &&
+    arms?.every((arm) => arm.kind === "object") &&
+    (lowerer.checker.getPropertyOfType(lowerer.typeOf(expr.expression), expr.name.text) ||
+      (ts.isAsExpression(expr.parent) && isDeclBoundaryTypeNode(expr.parent.type)) ||
+      arms.every((arm) => lowerer.classes.get(arm.className)?.def.baseValueGlobal !== undefined)) &&
+    lowerer.dynConvertible(value.type)
+  ) {
+    return {
+      kind: "dynKeyGet",
+      value: lowerer.coerceToExpected(value, DYN),
+      key: { kind: "strLit", value: expr.name.text, type: STRING, loc: locOf(expr.name) },
+      type: DYN,
+      loc: locOf(expr),
+    };
+  }
   lowerer.unsupported(
     "SC1090",
     expr,

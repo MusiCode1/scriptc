@@ -5964,6 +5964,9 @@ function mapTypeInner(type: ts.Type, ctx: TypeMapperCtx): IrType | null {
       return DYN;
     }
   }
+  // ArrayLike only promises length and indexed reads. A string, typed
+  // array or ordinary object can satisfy it without being a native array.
+  if (isStdlibInterface("ArrayLike")) return DYN;
   // ReadonlyMap/ReadonlySet are the SAME runtime values as Map/Set — the
   // readonly-ness is a checker-only view (no mutating members on the
   // interface), so both map to the identical IR kinds and the read-side
