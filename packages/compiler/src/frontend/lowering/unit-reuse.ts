@@ -41,8 +41,9 @@
  * the same declarations and the same facts. A unit's spelled names include
  * its strings, which can name members.
  *
- * The first build into a cache records nothing: it writes only the
- * declaration tables, and the build after it records its units.
+ * By default the first build writes only declaration tables. With
+ * SCRIPTC_INCR_RECORD_FIRST=1 it also records units for the first edit,
+ * even when a different unit failed and the pass reached finish().
  *
  * Applying a record goes through applyRecord, which still lowers the unit
  * when the record disagrees with what this build holds by the unit's turn.
@@ -758,7 +759,7 @@ function surfaceNames(declaration: DeclarationNode): Set<string> {
 
 /** What a build knows about the units it lowers, and what it writes. */
 export class UnitReuse {
-  /** Whether this build records its units. A build that finds no program
+  /** Whether this build records its units. By default a build that finds no program
    * entry, the first one into a cache, records none: it lowers as a build
    * without reuse does and writes only the declaration tables, so that
    * recording costs the next build instead. */
@@ -801,7 +802,7 @@ export class UnitReuse {
     aliases: readonly Alias[],
   ) {
     this.previous = previous !== null && previous.program === program ? previous.tables : null;
-    this.records = previous !== null;
+    this.records = previous !== null || process.env["SCRIPTC_INCR_RECORD_FIRST"] === "1";
     this.changed =
       this.previous === null ? new Set() : changedNames(this.previous, tables, nodes, aliases);
     this.stats.changedNames = this.changed.size;

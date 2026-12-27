@@ -8,6 +8,7 @@ import { compile } from "../src/index.js";
 const VARIABLES = [
   "SCRIPTC_CACHE_DIR",
   "SCRIPTC_INCR_LOWERING",
+  "SCRIPTC_INCR_RECORD_FIRST",
   "SCRIPTC_INCR_VERIFY",
   "SCRIPTC_LOWER_JOURNAL_DUMP",
   "SCRIPTC_UNIT_CHANGED_DUMP",
@@ -39,11 +40,14 @@ class Workspace {
     await this.write(name, text.replace(from, to));
   }
 
+  recordFirst = false;
+
   private async lower(label: string, reuse: boolean, verify = false): Promise<string> {
     for (const name of VARIABLES) delete process.env[name];
     if (reuse) {
       process.env["SCRIPTC_CACHE_DIR"] = join(this.dir, "cache");
       process.env["SCRIPTC_INCR_LOWERING"] = "1";
+      if (this.recordFirst) process.env["SCRIPTC_INCR_RECORD_FIRST"] = "1";
       process.env["SCRIPTC_LOWER_JOURNAL_DUMP"] = join(this.dir, label);
       process.env["SCRIPTC_UNIT_CHANGED_DUMP"] = join(this.dir, `${label}.changed.json`);
       if (verify) process.env["SCRIPTC_INCR_VERIFY"] = "1";
@@ -658,6 +662,24 @@ test("a class expression's lowered units join the changed set", async () => {
     await workspace.build();
     const changed = workspace.buildChanged;
     expect(changed.some((unit) => unit.includes(".value"))).toBe(true);
+  } finally {
+    await workspace.dispose();
+  }
+}, 300_000);
+
+test("the first repair reuses independent units after a failed lowering", async () => {
+  const workspace = await Workspace.create({
+    "lib.ts": "export function stable(x: number): number { return x + 1; }",
+    "main.ts":
+      'import { stable } from "./lib.js"; function bad() { return new.target; } console.log(bad(), stable(2));',
+  });
+  try {
+    workspace.recordFirst = true;
+    await expect(workspace.build()).rejects.toThrow("SC1090");
+    await workspace.edit("main.ts", "new.target", "2");
+    const applied = await workspace.build();
+    expect(has(applied, "stable")).toBe(true);
+    expect(has(applied, "bad")).toBe(false);
   } finally {
     await workspace.dispose();
   }
