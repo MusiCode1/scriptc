@@ -850,6 +850,7 @@ export function lowerStaticRequestInit(
 }
 
 export function lowerFetchCall(lowerer: Lowerer, call: ts.CallExpression): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerFetchCall");
   // `fetch(…)`, and the same function named through the global object
   // (`globalThis.fetch(…)`). The spelling decides first: most calls are
   // neither.
@@ -954,6 +955,7 @@ export function lowerFetchCall(lowerer: Lowerer, call: ts.CallExpression): IrExp
     const routed = fetchThroughDispatcher(lowerer, initNode, dynInput ?? url, initRef, answer, loc);
     return { kind: "seqExpr", stmts, result: routed, type: answer.type, loc };
   }
+  // end unit rule lowerFetchCall
 }
 
 /** The Response body reads the compiler lowers to a native body read of
@@ -970,6 +972,7 @@ const RESPONSE_BODY_MEMBERS: ReadonlySet<string> = new Set([
  * stream and parse its UTF-8 payload into the ordinary checked-dynamic
  * JSON tree. Syntax and stream failures reject at await like the web API. */
 export function lowerStaticResponseCall(lowerer: Lowerer, call: ts.CallExpression): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerStaticResponseCall");
   if (
     call.questionDotToken ||
     (!ts.isPropertyAccessExpression(call.expression) &&
@@ -1030,6 +1033,7 @@ export function lowerStaticResponseCall(lowerer: Lowerer, call: ts.CallExpressio
             loc: locOf(call),
           },
   );
+  // end unit rule lowerStaticResponseCall
 }
 
 type StaticResponseAccess = ts.PropertyAccessExpression | ts.ElementAccessExpression;
@@ -1125,6 +1129,7 @@ export function lowerStaticHeadersCall(lowerer: Lowerer, call: ts.CallExpression
   if (recv.type.kind !== "dyn") return null;
   const loc = locOf(call);
   if (member === "get") {
+    lowerer.unitEvents?.rules.add("lowerStaticHeadersCall.get");
     const raw: IrExpr = {
       kind: "libCall",
       fn: "fetch.headersGet",
@@ -1133,8 +1138,10 @@ export function lowerStaticHeadersCall(lowerer: Lowerer, call: ts.CallExpression
       loc,
     };
     return lowerer.coerceInto(call, raw, lowerer.irTypeOf(call));
+    // end unit rule lowerStaticHeadersCall.get
   }
   if (member === "has") {
+    lowerer.unitEvents?.rules.add("lowerStaticHeadersCall.has");
     return {
       kind: "libCall",
       fn: "fetch.headersHas",
@@ -1142,6 +1149,7 @@ export function lowerStaticHeadersCall(lowerer: Lowerer, call: ts.CallExpression
       type: BOOL,
       loc,
     };
+    // end unit rule lowerStaticHeadersCall.has
   }
   const callback = lowerer.lowerExprExpecting(args[0]!, DYN);
   const thisArg =
@@ -1174,6 +1182,7 @@ function lowerStaticFixedFetchMethodCall(
   argumentValues: readonly IrExpr[],
   invoke: (receiver: IrExpr, args: IrExpr[]) => IrExpr,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerStaticFixedFetchMethodCall");
   if (ts.isPropertyAccessExpression(access)) {
     return invoke(receiver, [...argumentValues]);
   }
@@ -1276,6 +1285,7 @@ function lowerStaticFixedFetchMethodCall(
     type: answer.type,
     loc,
   };
+  // end unit rule lowerStaticFixedFetchMethodCall
 }
 
 function fetchElementMemberNames(lowerer: Lowerer, keyExpr: ts.Expression): string[] | null {
@@ -1724,6 +1734,7 @@ export function lowerFetchElementMethodCall(
   lowerer: Lowerer,
   call: ts.CallExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerFetchElementMethodCall");
   if (
     call.questionDotToken ||
     !ts.isElementAccessExpression(call.expression) ||
@@ -1885,6 +1896,7 @@ export function lowerFetchElementMethodCall(
     type: result.type,
     loc,
   };
+  // end unit rule lowerFetchElementMethodCall
 }
 
 /** The fallback ambient declaration intentionally exposes only the native
@@ -1992,6 +2004,7 @@ export function lowerStaticFetchCompanionCall(
   lowerer: Lowerer,
   call: ts.CallExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerStaticFetchCompanionCall");
   if (
     call.questionDotToken ||
     !ts.isPropertyAccessExpression(call.expression) ||
@@ -2165,6 +2178,7 @@ export function lowerStaticFetchCompanionCall(
     }));
   }
   return null;
+  // end unit rule lowerStaticFetchCompanionCall
 }
 
 /** `AbortController.abort(reason?)` mutates the native signal shared with
@@ -2175,6 +2189,7 @@ export function lowerStaticAbortControllerCall(
   lowerer: Lowerer,
   call: ts.CallExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerStaticAbortControllerCall");
   const access = call.expression;
   // An optional chain (`controller?.abort()`) lowers the call again once it
   // has narrowed the receiver (Lowerer.chainHandled).
@@ -2224,6 +2239,7 @@ export function lowerStaticAbortControllerCall(
       loc,
     }),
   );
+  // end unit rule lowerStaticAbortControllerCall
 }
 
 /** Controller chunks and error reasons are dyn-handle calls, but unlike a
@@ -2233,6 +2249,7 @@ export function lowerStaticReadableStreamControllerCall(
   lowerer: Lowerer,
   call: ts.CallExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerStaticReadableStreamControllerCall");
   const access = call.expression;
   if (
     inJavaScript(call) ||
@@ -2281,6 +2298,7 @@ export function lowerStaticReadableStreamControllerCall(
       loc,
     }),
   );
+  // end unit rule lowerStaticReadableStreamControllerCall
 }
 
 /** `ReadableStream.cancel(reason)` and default-reader `cancel(reason)` pass
@@ -2290,6 +2308,7 @@ export function lowerStaticReadableStreamCancelCall(
   lowerer: Lowerer,
   call: ts.CallExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerStaticReadableStreamCancelCall");
   const access = call.expression;
   if (
     inJavaScript(call) ||
@@ -2331,6 +2350,7 @@ export function lowerStaticReadableStreamCancelCall(
       loc,
     }),
   );
+  // end unit rule lowerStaticReadableStreamCancelCall
 }
 
 /** The EventTarget surface AbortSignal inherits, plus throwIfAborted, on a
@@ -2410,11 +2430,13 @@ export function lowerStaticAbortSignalListenerCall(
   if (member !== "throwIfAborted") noteEventListeners(lowerer, loc);
   let values: IrExpr[];
   if (member === "addEventListener" || member === "removeEventListener") {
+    lowerer.unitEvents?.rules.add("lowerStaticAbortSignalListenerCall.addEventListener");
     values = [
       lowerer.lowerExprExpecting(args[0]!, DYN),
       lowerLiveWebValue(lowerer, args[1]!),
       args[2] === undefined ? dynUndefinedExpr(loc) : lowerer.lowerExprExpecting(args[2], DYN),
     ];
+    // end unit rule lowerStaticAbortSignalListenerCall.addEventListener
   } else if (member === "dispatchEvent") {
     values = [lowerer.lowerExprExpecting(args[0]!, DYN)];
   } else {
@@ -2873,6 +2895,7 @@ export function lowerStaticReadableStreamReaderCall(
   lowerer: Lowerer,
   call: ts.CallExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerStaticReadableStreamReaderCall");
   const access = call.expression;
   if (
     inJavaScript(call) ||
@@ -2916,6 +2939,7 @@ export function lowerStaticReadableStreamReaderCall(
       loc: locOf(call),
     }),
   );
+  // end unit rule lowerStaticReadableStreamReaderCall
 }
 
 /** The pre-bounding refusal for a computed specifier whose values the
@@ -2925,6 +2949,7 @@ const COMPUTED_SPECIFIER_REFUSAL =
   "build time — the specifier must be a string literal)";
 
 export function lowerDynamicImportCall(lowerer: Lowerer, call: ts.CallExpression): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerDynamicImportCall");
   if (call.expression.kind !== ts.SyntaxKind.ImportKeyword) return null;
   // Import attributes are refused whatever the specifier is, so the check
   // runs before the bounded-specifier lowering can claim the call.
@@ -2948,6 +2973,7 @@ export function lowerDynamicImportCall(lowerer: Lowerer, call: ts.CallExpression
   const folded = staticString(lowerer, arg);
   if (folded !== null) return lowerResolvedImport(lowerer, call, folded, true);
   return lowerBoundedDynamicImport(lowerer, call, arg);
+  // end unit rule lowerDynamicImportCall
 }
 
 /** The package an `import()` names when the program does not compile that
@@ -3470,6 +3496,7 @@ export function lowerStdlibMethodCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerStdlibMethodCall");
   if (lowerer.chainBlocked(access, call)) return null;
   const name = access.name.text;
   const loc = locOf(call);
@@ -3690,6 +3717,7 @@ export function lowerStdlibMethodCall(
   if (!entry || call.arguments.nodes.length !== entry.args.length) return null;
   if (!lowerer.isStdlibMember(access)) return null;
   lowerer.refuseUnsupportedApi(`'.${name}()' on ${kind === "f64" ? "numbers" : "strings"}`, call);
+  // end unit rule lowerStdlibMethodCall
 }
 
 /** Whether a call-argument spread operand is statically a `number[]` (or a

@@ -1798,6 +1798,7 @@ export function lowerMockTrackerCall(
   member: "restoreAll" | "reset",
   tracker: MockTracker,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerMockTrackerCall");
   if (call.arguments.nodes.length > 0) {
     lowerer.noLowering(`MockTracker.${member} with ${call.arguments.nodes.length} arguments`, call);
   }
@@ -1815,6 +1816,7 @@ export function lowerMockTrackerCall(
     type: VOID,
     loc: locOf(call),
   };
+  // end unit rule lowerMockTrackerCall
 }
 
 const MOCK_TIMERS_HINT =
@@ -1846,6 +1848,7 @@ export function lowerMockTimersCall(
   tracker: () => MockTracker,
   sym: ts.Symbol | null,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerMockTimersCall");
   const loc = locOf(call);
   const args = call.arguments.nodes;
   const optionalNumber = (fallback: number): IrExpr[] => {
@@ -1883,6 +1886,7 @@ export function lowerMockTimersCall(
     type: VOID,
     loc,
   };
+  // end unit rule lowerMockTimersCall
 }
 
 /** enable()'s { apis, now } as the libCall's API codes, `now` and flags
@@ -1995,6 +1999,7 @@ export function lowerMockContextCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerMockContextCall");
   const ctxType = lowerer.mapTypeOf(lowerer.typeOf(access.expression));
   if (!ctxType || !isMockContextType(lowerer, ctxType)) return null;
   const { fn, calls, once, onceEntry } = mockContextFields(lowerer, ctxType)!;
@@ -2148,4 +2153,5 @@ export function lowerMockContextCall(
         "calls, callCount, mockImplementation, mockImplementationOnce, resetCalls and restore are the supported mock context members",
       );
   }
+  // end unit rule lowerMockContextCall
 }

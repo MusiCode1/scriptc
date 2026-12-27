@@ -1304,7 +1304,7 @@ async function nodeUnitStore(
       }),
     )
     .digest("hex");
-  return directoryUnitStore(directory, key);
+  return directoryUnitStore(directory, key, implementation.rules);
 }
 
 /** The paths an executable build writes, which the frontend's probes do not

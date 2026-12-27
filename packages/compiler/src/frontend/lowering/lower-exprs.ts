@@ -3766,9 +3766,11 @@ export function lowerElementCompoundStatement(
   expr: ts.BinaryExpression,
   op: CompoundOp,
 ): IrStmt {
+  lowerer.unitEvents?.rules.add("lowerElementCompoundStatement");
   const lowered = lowerElementCompoundParts(lowerer, expr, op, true);
   if (lowered.stmts) return { kind: "block", body: lowered.stmts, loc: locOf(expr) };
   return { kind: "exprStmt", expr: lowered.expr!, loc: locOf(expr) };
+  // end unit rule lowerElementCompoundStatement
 }
 
 /** The string a boxed property key names, when its type proves it names
@@ -5464,6 +5466,7 @@ export function lowerPromiseRejectCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerPromiseRejectCall");
   if (call.questionDotToken) return null;
   if (lowerer.stdlibGlobalMember(access, "Promise") !== "reject") return null;
   const loc = locOf(call);
@@ -5529,6 +5532,7 @@ export function lowerPromiseRejectCall(
   }
   if (reason.type.kind !== "object") lowerer.badType(reasonNode, lowerer.typeOf(reasonNode));
   return { kind: "intrinsic", name: "promise.reject", args: [reason], type: resultType, loc };
+  // end unit rule lowerPromiseRejectCall
 }
 
 /** `Promise.all([...])` where the literal's every entry is the SAME
@@ -5546,6 +5550,7 @@ export function lowerPromiseAllTupleCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerPromiseAllTupleCall");
   if (call.questionDotToken) return null;
   if (lowerer.stdlibGlobalMember(access, "Promise") !== "all") return null;
   const argNode = call.arguments.nodes.length === 1 ? call.arguments.nodes[0]! : null;
@@ -5583,6 +5588,7 @@ export function lowerPromiseAllTupleCall(
       ? { kind: "promise", inner: VOID }
       : { kind: "promise", inner: arrayOf(inner) };
   return { kind: "intrinsic", name: "promise.all", args: [entries], type, loc };
+  // end unit rule lowerPromiseAllTupleCall
 }
 
 /** `obj.f op= e` (and `obj.f++` with rhs null ≡ 1) — the element spelling

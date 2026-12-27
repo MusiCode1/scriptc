@@ -856,6 +856,7 @@ function cleanupForValue(
 }
 
 function lowerUsingStatement(lowerer: Lowerer, stmt: ts.VariableStatement): UsingRegistration[] {
+  lowerer.unitEvents?.rules.add("lowerUsingStatement");
   if (ts.isSourceFile(stmt.parent)) {
     lowerer.unsupported(
       "SC1090",
@@ -898,6 +899,7 @@ function lowerUsingStatement(lowerer: Lowerer, stmt: ts.VariableStatement): Usin
     registrations.push({ acquire: [acquire, ...setup], cleanup, loc: locOf(decl) });
   }
   return registrations;
+  // end unit rule lowerUsingStatement
 }
 
 /** `const X = /* @__PURE__ *\/ makeX()` at a module's top level: every
@@ -1258,6 +1260,7 @@ function lowerOneStatement(
   diagsBefore: number,
   deferFences: boolean,
 ): void {
+  lowerer.unitEvents?.rules.add("lowerOneStatement");
   let lowered: IrStmt | IrStmt[] | null;
   let appended = false;
   if (ts.isVariableStatement(stmt) && (stmt.declarationList.flags & ts.NodeFlags.Using) !== 0) {
@@ -1305,6 +1308,7 @@ function lowerOneStatement(
     for (const d of ice) lowerer.diags.push(d);
     for (const d of flushed) if (d.code !== "SC9001") lowerer.runtimeFences.push(d);
   }
+  // end unit rule lowerOneStatement
 }
 
 /** Whether a statement list belongs to a function body (at any block
@@ -3129,6 +3133,7 @@ export function lowerStmt(lowerer: Lowerer, stmt: ts.Statement): IrStmt | IrStmt
  * function-scoped hoisted slot (hoistVarBinding), so the mutability flag
  * passed down covers let AND var. */
 export function lowerVarStatement(lowerer: Lowerer, stmt: ts.VariableStatement): IrStmt[] {
+  lowerer.unitEvents?.rules.add("lowerVarStatement");
   const list = stmt.declarationList;
   if ((list.flags & ts.NodeFlags.Using) !== 0) {
     lowerer.unsupported("SC1090", list, "'using' declarations (dispose-at-scope-exit semantics)");
@@ -3144,6 +3149,7 @@ export function lowerVarStatement(lowerer: Lowerer, stmt: ts.VariableStatement):
     const sharedFlags = sharedInitFlagStores(lowerer, decl);
     return [...lowered, ...(initialized ? [initialized] : []), ...sharedFlags];
   });
+  // end unit rule lowerVarStatement
 }
 
 /** The statements a require() declaration evaluates where it sits: the
@@ -11060,6 +11066,7 @@ export function lowerTry(lowerer: Lowerer, stmt: ts.TryStatement): IrStmt {
  * layout, and an optional `unknown`/`any` field maps to the
  * checked-dynamic slot, which has no ABSENT state yet. */
 function lowerDeleteStatement(lowerer: Lowerer, expr: ts.DeleteExpression): IrStmt {
+  lowerer.unitEvents?.rules.add("lowerDeleteStatement");
   const loc = locOf(expr);
   let target: ts.Expression = expr.expression;
   while (ts.isParenthesizedExpression(target)) target = target.expression;
@@ -11389,6 +11396,7 @@ function lowerDeleteStatement(lowerer: Lowerer, expr: ts.DeleteExpression): IrSt
     expr,
     `'delete' on '${lowerer.fmt(obj.type)}' receivers (process.env keys, pure Record<string, T> keys, and optional record fields delete)`,
   );
+  // end unit rule lowerDeleteStatement
 }
 
 /** True when the `var`/`let` binding `nameNode` names cannot change after
@@ -11554,6 +11562,7 @@ function lowerCjsExportStatement(
   lowerer: Lowerer,
   cjs: NonNullable<ReturnType<typeof cjsExportAssignmentOf>>,
 ): IrStmt {
+  lowerer.unitEvents?.rules.add("lowerCjsExportStatement");
   const loc = locOf(cjs.expr);
   // Statements Node discards (a member attached to an exports object that a
   // `module.exports =` assignment replaced) still EVALUATE their value, and
@@ -12021,6 +12030,7 @@ function lowerCjsExportStatement(
     );
   }
   return { kind: "block", body, loc };
+  // end unit rule lowerCjsExportStatement
 }
 
 /** `module.exports = <single value>` — Node's whole-export REPLACEMENT by a
@@ -12090,6 +12100,7 @@ function lowerCjsConditionalWholeExportStatement(
   lowerer: Lowerer,
   expr: ts.BinaryExpression,
 ): IrStmt | null {
+  lowerer.unitEvents?.rules.add("lowerCjsConditionalWholeExportStatement");
   const sf = ts.getSourceFileOfNode(expr);
   const targets = cjsConditionalWholeExportTargetsOf(lowerer, sf);
   if (targets === null) return null;
@@ -12147,6 +12158,7 @@ function lowerCjsConditionalWholeExportStatement(
     body.push({ kind: "assign", localId: select.id, value: numLit(index + 1, loc), loc });
   }
   return { kind: "block", body, loc };
+  // end unit rule lowerCjsConditionalWholeExportStatement
 }
 
 /** `module.exports = <value>` at a run-time position of a module whose
@@ -12159,6 +12171,7 @@ function lowerCjsRuntimeWholeExportValueStatement(
   lowerer: Lowerer,
   expr: ts.BinaryExpression,
 ): IrStmt | null {
+  lowerer.unitEvents?.rules.add("lowerCjsRuntimeWholeExportValueStatement");
   const sf = ts.getSourceFileOfNode(expr);
   const slot = lowerer.cjsRuntimeWholeExportValueSlotOf(sf);
   if (slot === null) return null;
@@ -12170,6 +12183,7 @@ function lowerCjsRuntimeWholeExportValueStatement(
     value: lowerer.lowerExprExpecting(expr.right, DYN),
     loc: locOf(expr),
   };
+  // end unit rule lowerCjsRuntimeWholeExportValueStatement
 }
 
 /** `module.exports.name = value` as the export statement it would be on its
@@ -12206,6 +12220,7 @@ function lowerCjsConditionalWholeExportValueStatement(
   expr: ts.Expression,
   loc: SrcLoc,
 ): IrStmt | null {
+  lowerer.unitEvents?.rules.add("lowerCjsConditionalWholeExportValueStatement");
   const conditional = conditionalWholeExportWriteOf(expr);
   if (conditional === null) return null;
   const sf = ts.getSourceFileOfNode(expr);
@@ -12257,6 +12272,7 @@ function lowerCjsConditionalWholeExportValueStatement(
     ],
     loc,
   };
+  // end unit rule lowerCjsConditionalWholeExportValueStatement
 }
 
 function lowerCjsSingleValueExport(
@@ -12486,6 +12502,7 @@ export function lowerExprStatement(
   expr: ts.Expression,
   leaf?: (expr: ts.Expression) => IrStmt | null,
 ): IrStmt {
+  lowerer.unitEvents?.rules.add("lowerExprStatement");
   const stmtNode = expr.parent;
   while (ts.isParenthesizedExpression(expr)) expr = expr.expression;
   // A polyfill of a built-in member Node 24 has never runs and lowers to
@@ -14117,6 +14134,7 @@ export function lowerExprStatement(
   // instead of tripping the validator's bare-unitLit rule.
   if (value.kind === "unitLit") return { kind: "block", body: [], loc: locOf(expr) };
   return { kind: "exprStmt", expr: value, loc: locOf(expr) };
+  // end unit rule lowerExprStatement
 }
 
 /** A discarded `a && b` / `a || b` statement (the minifier's `if`). The
@@ -18875,6 +18893,7 @@ function lowerForAwaitStdin(lowerer: Lowerer, stmt: ts.ForOfStatement): IrStmt {
 }
 
 export function lowerForStatement(lowerer: Lowerer, stmt: ts.ForStatement): IrStmt {
+  lowerer.unitEvents?.rules.add("lowerForStatement");
   const labels = lowerer.takeLabels();
   lowerer.scopes.push(new Map());
   try {
@@ -18895,6 +18914,7 @@ export function lowerForStatement(lowerer: Lowerer, stmt: ts.ForStatement): IrSt
   } finally {
     lowerer.scopes.pop();
   }
+  // end unit rule lowerForStatement
 }
 
 /** safe-buffer's `var Buffer = buffer.Buffer` (or `var pna = process`, the

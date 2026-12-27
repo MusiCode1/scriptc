@@ -90,6 +90,7 @@ export function lowerClusterModuleCall(
   bi: { module: string; member: string },
   loc: SrcLoc,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerClusterModuleCall");
   if (bi.module !== "cluster") return null;
   lowerer.clusterUsed = true;
   const args = expr.arguments.nodes;
@@ -141,6 +142,7 @@ export function lowerClusterModuleCall(
     expr,
     "fork, setupPrimary/setupMaster, and disconnect are the lowered cluster module functions",
   );
+  // end unit rule lowerClusterModuleCall
 }
 
 /** Method calls on the cluster namespace: on/once/off (the cluster object's
@@ -152,6 +154,7 @@ export function lowerClusterMethodCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerClusterMethodCall");
   if (!isClusterNamespace(lowerer, access.expression)) return null;
   lowerer.clusterUsed = true;
   const name = access.name.text;
@@ -209,4 +212,5 @@ export function lowerClusterMethodCall(
     };
   }
   return null;
+  // end unit rule lowerClusterMethodCall
 }

@@ -135,6 +135,7 @@ export function lowerNodeApiCall(
   call: ts.CallExpression,
   member: NodeApiMember,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerNodeApiCall");
   const loc = locOf(call);
   const surface = `${member} (@scriptc/node)`;
   const argNodes = call.arguments.nodes;
@@ -209,6 +210,7 @@ export function lowerNodeApiCall(
   // The JSON copy meets the declared type through the checked boundary of
   // `JSON.parse(s) as T`: types don't lie, a mismatch throws.
   return lowerer.coerceToExpected(raw, declared);
+  // end unit rule lowerNodeApiCall
 }
 
 /** requireModule(specifier): Node's require() from the calling module, run
@@ -3349,8 +3351,10 @@ export function isIslandRequireSpec(lowerer: Lowerer, file: string, spec: string
  * lowering claimed (inside a function, or as a subexpression): the island
  * module loads at the call. Null when the package is not an island. */
 export function lowerIslandRequireCall(lowerer: Lowerer, call: ts.CallExpression): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerIslandRequireCall");
   if (lowerer.nodeIslands === null) return null;
   return lowerIslandLoadCall(lowerer, call, locOf(call)) ?? null;
+  // end unit rule lowerIslandRequireCall
 }
 
 /** `require("pkg")` (the global require, anywhere) and `import("pkg")` of
@@ -3360,6 +3364,7 @@ function lowerIslandLoadCall(
   expr: ts.CallExpression,
   loc: SrcLoc,
 ): IrExpr | undefined {
+  lowerer.unitEvents?.rules.add("lowerIslandLoadCall");
   const islands = lowerer.nodeIslands!;
   const arg = expr.arguments.nodes[0];
   if (expr.arguments.nodes.length !== 1 || arg === undefined || !ts.isStringLiteralLike(arg))
@@ -3394,6 +3399,7 @@ function lowerIslandLoadCall(
     ? deferIslandModule(lowerer, path, loc)
     : loadIslandModule(lowerer, path, loc);
   return fromIsland(lowerer, load, expr);
+  // end unit rule lowerIslandLoadCall
 }
 
 /* ── native classes extending island classes (scope-B NI-5b) ───────────
@@ -3733,6 +3739,7 @@ function islandSubclassMember(node: ts.Node): ts.FunctionLikeDeclaration | null 
  * the island base (Reflect.construct with the subclass as new.target) and
  * becomes `this`. */
 export function lowerIslandSuperCall(lowerer: Lowerer, call: ts.CallExpression): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerIslandSuperCall");
   if (lowerer.nodeIslands === null) return null;
   const member = islandSubclassMember(call);
   if (member === null || !ts.isConstructorDeclaration(member)) return null;
@@ -3754,6 +3761,7 @@ export function lowerIslandSuperCall(lowerer: Lowerer, call: ts.CallExpression):
     type: DYN,
     loc,
   };
+  // end unit rule lowerIslandSuperCall
 }
 
 /** super.name(...) in an island subclass member: the base prototype's
@@ -3763,6 +3771,7 @@ export function lowerIslandSuperMethodCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerIslandSuperMethodCall");
   if (lowerer.nodeIslands === null || !ts.isIdentifier(access.name)) return null;
   const member = islandSubclassMember(call);
   if (member === null) return null;
@@ -3783,6 +3792,7 @@ export function lowerIslandSuperMethodCall(
     loc,
   };
   return fromIsland(lowerer, raw, call);
+  // end unit rule lowerIslandSuperMethodCall
 }
 
 /** A literal freshLiteral copies member by member: identifier or string
@@ -3932,6 +3942,7 @@ export function lowerIslandRequireAtStatement(
   lowerer: Lowerer,
   decl: ts.VariableDeclaration,
 ): IrStmt | null {
+  lowerer.unitEvents?.rules.add("lowerIslandRequireAtStatement");
   const islands = lowerer.nodeIslands;
   if (islands === null || !loadsAtStatement(decl)) return null;
   const spec = requireInitSpecOf(lowerer.checker, decl);
@@ -3945,6 +3956,7 @@ export function lowerIslandRequireAtStatement(
     ? deferIslandModule(lowerer, path, loc)
     : loadIslandModule(lowerer, path, loc);
   return { kind: "assign", localId: module.global.id, value: load, loc };
+  // end unit rule lowerIslandRequireAtStatement
 }
 
 /** The specifier of a variable declaration initialized with a literal

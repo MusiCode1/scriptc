@@ -91,7 +91,7 @@ function decodeIndex(bytes: Buffer, snapshot: string): BatchIndex | null {
 
 export class UnitJournalStore {
   private readonly directory: string;
-  private readonly indexes = new Map<string, BatchIndex>();
+  private readonly indexes = new Map<string, BatchIndex[]>();
   private readonly inputMatches = new Map<string, boolean>();
   private readonly writtenInputs = new Set<string>();
   private lastDependencies: FrontendInputSnapshot | null = null;
@@ -115,12 +115,22 @@ export class UnitJournalStore {
       const bytes = readChecked(this.directory, digest, ".index");
       if (bytes === null) continue;
       const index = decodeIndex(bytes, snapshot);
-      if (index !== null) for (const unit of index.units) this.indexes.set(unit, index);
+      if (index === null) continue;
+      for (const unit of index.units) {
+        const entries = this.indexes.get(unit);
+        if (entries) entries.push(index);
+        else this.indexes.set(unit, [index]);
+      }
     }
   }
 
   index(unit: string): BatchIndex | undefined {
-    return this.indexes.get(unit);
+    return this.indexes.get(unit)?.at(-1);
+  }
+
+  /** Different rule revisions can publish the same unit into this snapshot. */
+  candidates(unit: string): readonly BatchIndex[] {
+    return this.indexes.get(unit) ?? [];
   }
 
   read(index: BatchIndex): Buffer | null {

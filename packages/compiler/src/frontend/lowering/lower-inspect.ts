@@ -4399,6 +4399,7 @@ function directCallableInspect(lowerer: Lowerer, node: ts.Expression, loc: SrcLo
  * run time and the legacy forms render the value's checked-dynamic view
  * in the runtime (insp.inspect). */
 function lowerInspectCall(lowerer: Lowerer, expr: ts.CallExpression, loc: SrcLoc): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerInspectCall");
   const args = expr.arguments.nodes;
   if (args.length < 1 || args.length > 4 || args.some(ts.isSpreadElement)) {
     lowerer.noLowering(
@@ -4418,6 +4419,7 @@ function lowerInspectCall(lowerer: Lowerer, expr: ts.CallExpression, loc: SrcLoc
   )
     return lowerInspectValue(lowerer, args[0]!, args[1], loc, false);
   return lowerRuntimeInspect(lowerer, args, loc);
+  // end unit rule lowerInspectCall
 }
 
 /** Whether an options argument needs the runtime reader: an options value
@@ -5117,6 +5119,7 @@ export function lowerFormatCall(
   argNodesOverride?: readonly ts.Expression[],
   literalPrefix = "",
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerFormatCall");
   const argNodes = [...(argNodesOverride ?? expr.arguments.nodes)];
   const optionsNode = withOptions ? argNodes.shift() : undefined;
   if (withOptions) {
@@ -5606,6 +5609,7 @@ export function lowerFormatCall(
     parts.push(restArg(args[a]!));
   }
   return concatAll(parts, loc);
+  // end unit rule lowerFormatCall
 }
 
 /** One space-joined argument of util.format, as Node's formatter renders
@@ -5933,6 +5937,7 @@ export function lowerUtilModuleCall(
   bi: { module: string; member: string },
   loc: SrcLoc,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerUtilModuleCall");
   if (bi.module !== "util") return null;
   switch (bi.member) {
     case "styleText":
@@ -6179,6 +6184,7 @@ export function lowerUtilModuleCall(
     default:
       return null;
   }
+  // end unit rule lowerUtilModuleCall
 }
 
 /** util.inherits/deprecate/callbackify/debuglog: every argument crosses as
@@ -6192,6 +6198,7 @@ function lowerUtilCallableCall(
   member: string,
   loc: SrcLoc,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerUtilCallableCall");
   if (expr.arguments.nodes.some(ts.isSpreadElement))
     lowerer.noLowering(`util.${member} with spread arguments`, expr);
   const fn =
@@ -6255,6 +6262,7 @@ function lowerUtilCallableCall(
     ? { kind: "libCall", fn: "util.inheritsPrototype", args: [...args, superView], type, loc }
     : { kind: "libCall", fn, args, type, loc };
   return { kind: "seqExpr", stmts, result, type: result.type, loc };
+  // end unit rule lowerUtilCallableCall
 }
 
 /** Whether the slot receiving a callbackify wrapper declares a callback
@@ -6285,6 +6293,7 @@ function callbackifyErrorExcludesNull(lowerer: Lowerer, expr: ts.CallExpression)
  * variants and a null-prototype values object); statically typed member
  * reads leave that tree through the ordinary dyn checks. */
 function lowerParseArgsCall(lowerer: Lowerer, expr: ts.CallExpression, loc: SrcLoc): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerParseArgsCall");
   if (expr.arguments.nodes.length > 1 || expr.arguments.nodes.some(ts.isSpreadElement)) {
     lowerer.noLowering(
       `util.parseArgs with ${expr.arguments.nodes.length} arguments`,
@@ -6352,6 +6361,7 @@ function lowerParseArgsCall(lowerer: Lowerer, expr: ts.CallExpression, loc: SrcL
     return { kind: "dynCheck", value: parsed, type: result, loc };
   }
   return parsed;
+  // end unit rule lowerParseArgsCall
 }
 
 /** util.getCallSites([frameCount][, options]): the running source frames,
@@ -6359,6 +6369,7 @@ function lowerParseArgsCall(lowerer: Lowerer, expr: ts.CallExpression, loc: SrcL
  * runtime validates both arguments and answers the array; typed callers get
  * it through the checked extraction. */
 function lowerGetCallSitesCall(lowerer: Lowerer, expr: ts.CallExpression, loc: SrcLoc): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerGetCallSitesCall");
   if (expr.arguments.nodes.some(ts.isSpreadElement))
     lowerer.noLowering("util.getCallSites with spread arguments", expr);
   if (expr.arguments.nodes.length > 2)
@@ -6393,4 +6404,5 @@ function lowerGetCallSitesCall(lowerer: Lowerer, expr: ts.CallExpression, loc: S
     return { kind: "dynCheck", value: sites, type: result, loc };
   }
   return sites;
+  // end unit rule lowerGetCallSitesCall
 }

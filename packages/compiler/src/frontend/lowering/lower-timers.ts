@@ -484,7 +484,9 @@ export function lowerTimersMemberCall(
   member: string,
   loc: SrcLoc,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerTimersMemberCall");
   return markRealTimerCall(lowerer, expr, lowerTimerCall(lowerer, expr, member, loc));
+  // end unit rule lowerTimersMemberCall
 }
 
 function lowerTimerCall(
@@ -496,6 +498,7 @@ function lowerTimerCall(
   // Delayed timers share callback adaptation and the 1ms default. Trailing
   // arguments are captured now and delivered when the callback fires.
   if (member === "setTimeout" || member === "setInterval") {
+    lowerer.unitEvents?.rules.add("lowerTimerCall.setTimeout");
     if (expr.arguments.nodes.length === 0) {
       lowerer.noLowering(
         `${member} with 0 arguments`,
@@ -684,10 +687,12 @@ function lowerTimerCall(
       type: VOID,
       loc,
     });
+    // end unit rule lowerTimerCall.setTimeout
   }
   // clearTimeout(handle): shares the interval clear (the handle ids
   // share one space). An optional handle clears nothing when absent.
   if (member === "clearTimeout") {
+    lowerer.unitEvents?.rules.add("lowerTimerCall.clearTimeout");
     const noop = tolerantClearNoop(lowerer, expr, loc);
     if (noop) return noop;
     if (expr.arguments.nodes.length !== 1) {
@@ -702,8 +707,10 @@ function lowerTimerCall(
       );
     }
     return { kind: "libCall", fn: "timers.clearTimeout", args: [handle], type: VOID, loc };
+    // end unit rule lowerTimerCall.clearTimeout
   }
   if (member === "clearInterval") {
+    lowerer.unitEvents?.rules.add("lowerTimerCall.clearInterval");
     const noop = tolerantClearNoop(lowerer, expr, loc);
     if (noop) return noop;
     if (expr.arguments.nodes.length !== 1) {
@@ -718,12 +725,14 @@ function lowerTimerCall(
       );
     }
     return { kind: "libCall", fn: "timers.clearInterval", args: [handle], type: VOID, loc };
+    // end unit rule lowerTimerCall.clearInterval
   }
   // setImmediate/clearImmediate: Node's check-phase pair. The handle is
   // the f64 immediate id, drawn from the timer sequence so its number
   // never names a timeout (clearTimeout of an Immediate no-ops, like
   // Node); the callback adapts like setTimeout's.
   if (member === "setImmediate") {
+    lowerer.unitEvents?.rules.add("lowerTimerCall.setImmediate");
     if (expr.arguments.nodes.length === 0) {
       lowerer.noLowering(
         "setImmediate with 0 arguments",
@@ -768,8 +777,10 @@ function lowerTimerCall(
       type: F64,
       loc,
     };
+    // end unit rule lowerTimerCall.setImmediate
   }
   if (member === "clearImmediate") {
+    lowerer.unitEvents?.rules.add("lowerTimerCall.clearImmediate");
     const noop = tolerantClearNoop(lowerer, expr, loc);
     if (noop) return noop;
     if (expr.arguments.nodes.length !== 1) {
@@ -784,6 +795,7 @@ function lowerTimerCall(
       );
     }
     return { kind: "libCall", fn: "timers.clearImmediate", args: [handle], type: VOID, loc };
+    // end unit rule lowerTimerCall.clearImmediate
   }
   return null;
 }

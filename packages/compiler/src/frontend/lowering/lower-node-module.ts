@@ -709,17 +709,21 @@ export function lowerNodeModuleProperty(
   if (expr.questionDotToken) return null;
   const member = expr.name.text;
   if (member === "exports" && direct) {
+    lowerer.unitEvents?.rules.add("lowerNodeModuleProperty.exports");
     // A module whose whole export a run-time write chooses: the read is the
     // checked-dynamic slot that write filled (an empty object before it).
     const slot = lowerer.cjsRuntimeWholeExportValueSlotOf(ts.getSourceFileOfNode(expr));
     if (slot !== null && !moduleExportsAlwaysTruthy(lowerer, expr))
       return { kind: "varRef", localId: slot.id, type: DYN, loc: locOf(expr) };
+    // end unit rule lowerNodeModuleProperty.exports
   }
   if (member === "exports" && direct && moduleExportsAlwaysTruthy(lowerer, expr))
     return boolLit(true, locOf(expr));
   if (member === "exports" && direct) {
+    lowerer.unitEvents?.rules.add("lowerNodeModuleProperty.exports");
     const value = lowerCjsExportsObjectValue(lowerer, expr);
     if (value) return value;
+    // end unit rule lowerNodeModuleProperty.exports
   }
   if (member === "exports" || member === "require") return null;
   let moduleRef = direct
@@ -1243,6 +1247,7 @@ export function lowerModuleClassStaticCall(
   lowerer: Lowerer,
   call: ts.CallExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerModuleClassStaticCall");
   const callee = call.expression;
   if (call.questionDotToken !== undefined) return null;
   let member: string | null = null;
@@ -1279,4 +1284,5 @@ export function lowerModuleClassStaticCall(
   // The receiver evaluates before the call's own arguments: an awaited
   // literal import does its microtask hop where the call stands.
   return withModuleClassReceiverLoad(lowerer, receiver, value_, loc);
+  // end unit rule lowerModuleClassStaticCall
 }

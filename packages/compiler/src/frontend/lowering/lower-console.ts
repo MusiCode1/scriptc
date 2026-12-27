@@ -386,8 +386,10 @@ export function lowerConsoleInstanceCall(
   call: ts.CallExpression,
   loc: SrcLoc,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerConsoleInstanceCall");
   const member = lowerConsoleInstanceMemberCall(lowerer, call, loc);
   return member === null ? null : flattenSeq(member);
+  // end unit rule lowerConsoleInstanceCall
 }
 
 /** One flat sequence: a member lowering's own sequence is spliced in after
@@ -414,6 +416,7 @@ function lowerConsoleInstanceMemberCall(
   call: ts.CallExpression,
   loc: SrcLoc,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerConsoleInstanceMemberCall");
   if (call.questionDotToken || !ts.isPropertyAccessExpression(call.expression)) return null;
   const access = call.expression;
   if (access.questionDotToken) return null;
@@ -660,6 +663,7 @@ function lowerConsoleInstanceMemberCall(
     call,
     "log, info, debug, error, warn, dir, dirxml, time, timeEnd, timeLog, trace, assert, clear, count, countReset, group, groupCollapsed, groupEnd and table are the lowered Console members",
   );
+  // end unit rule lowerConsoleInstanceMemberCall
 }
 
 /* ── the global console's output members ─────────────────────────────── */
@@ -1119,12 +1123,14 @@ function lowerConsoleTimeLog(
   const data = expr.arguments.nodes.slice(1);
   const dataRefs: { node: ts.Expression; value: IrExpr }[] = [];
   if (member === "timeLog") {
+    lowerer.unitEvents?.rules.add("lowerConsoleTimeLog.timeLog");
     for (const node of data) {
       dataRefs.push({
         node,
         value: hoist(lowerer, stmts, "%consoleData", lowerer.lowerExpr(node), loc),
       });
     }
+    // end unit rule lowerConsoleTimeLog.timeLog
   } else {
     evaluateIgnored(lowerer, data, stmts, loc);
   }
@@ -1343,6 +1349,7 @@ export function lowerConsoleMethodCall(
   member: ConsoleMethodMember,
   loc: SrcLoc,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerConsoleMethodCall");
   const args = expr.arguments.nodes;
   switch (member) {
     case "createTask": {
@@ -1502,4 +1509,5 @@ export function lowerConsoleMethodCall(
       return seq(stmts, noop(loc), loc);
     }
   }
+  // end unit rule lowerConsoleMethodCall
 }

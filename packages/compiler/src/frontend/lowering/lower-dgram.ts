@@ -256,6 +256,7 @@ export function lowerDgramSocketInstanceOf(
 
 /** `socket[Symbol.asyncDispose]()`: Node's promisified close. */
 export function lowerDgramDisposeCall(lowerer: Lowerer, call: ts.CallExpression): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerDgramDisposeCall");
   const access = call.expression;
   if (!ts.isElementAccessExpression(access) || access.questionDotToken || call.questionDotToken) {
     return null;
@@ -276,6 +277,7 @@ export function lowerDgramDisposeCall(lowerer: Lowerer, call: ts.CallExpression)
     type: { kind: "promise", inner: VOID },
     loc: locOf(call),
   };
+  // end unit rule lowerDgramDisposeCall
 }
 
 /** Module-function calls on dgram/dns import bindings (named imports AND
@@ -289,6 +291,7 @@ export function lowerDgramDnsModuleCall(
   bi: { module: string; member: string },
   loc: SrcLoc,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerDgramDnsModuleCall");
   if (bi.module === "dns") return lowerDnsModuleCall(lowerer, expr, bi, loc);
   if (bi.module === "dns/promises") return lowerDnsPromisesCall(lowerer, expr, bi, loc);
   if (bi.module !== "dgram") return null;
@@ -316,6 +319,7 @@ export function lowerDgramDnsModuleCall(
     "createSocket is the lowered dgram module function",
     ts.isIdentifier(expr.expression) ? lowerer.resolveValueSymbol(expr.expression) : undefined,
   );
+  // end unit rule lowerDgramDnsModuleCall
 }
 
 /** Node's resolveMap: the module functions and the Resolver's methods name
@@ -439,6 +443,7 @@ function lowerDnsPromisesCall(
   bi: { module: string; member: string },
   loc: SrcLoc,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerDnsPromisesCall");
   const args = expr.arguments.nodes;
   const dyn = (node: ts.Expression): IrExpr =>
     lowerer.coerceToExpected(lowerer.lowerExpr(node), DYN);
@@ -549,6 +554,7 @@ function lowerDnsPromisesCall(
     "lookup, lookupService, the resolve*/reverse queries, resolve, getServers, setServers, getDefaultResultOrder, and setDefaultResultOrder are the lowered dns/promises functions",
     ts.isIdentifier(expr.expression) ? lowerer.resolveValueSymbol(expr.expression) : undefined,
   );
+  // end unit rule lowerDnsPromisesCall
 }
 
 /** A promise<dyn> as the call site's typed promise: an interned async
@@ -630,6 +636,7 @@ function lowerDnsModuleCall(
   bi: { module: string; member: string },
   loc: SrcLoc,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerDnsModuleCall");
   const args = expr.arguments.nodes;
   const dyn = (node: ts.Expression): IrExpr => {
     // `opts as dns.LookupOneOptions` over a checked-dynamic value (the
@@ -781,6 +788,7 @@ function lowerDnsModuleCall(
     "lookup, lookupService, the resolve*/reverse queries, resolve, getServers, setServers, getDefaultResultOrder, and setDefaultResultOrder are the lowered dns module functions",
     ts.isIdentifier(expr.expression) ? lowerer.resolveValueSymbol(expr.expression) : undefined,
   );
+  // end unit rule lowerDnsModuleCall
 }
 
 /** A listener JavaScript leaves untyped: a function literal with a
@@ -825,6 +833,7 @@ export function lowerDgramMethodCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerDgramMethodCall");
   if (call.questionDotToken || access.questionDotToken) return null;
   if (lowerer.mapTypeOf(lowerer.typeOf(access.expression))?.kind !== "dgramSocket") return null;
   const name = access.name.text;
@@ -1305,6 +1314,7 @@ export function lowerDgramMethodCall(
     DGRAM_SURFACE_HINT,
     lowerer.checker.getSymbolAtLocation(access.name),
   );
+  // end unit rule lowerDgramMethodCall
 }
 
 /** True for a dns callback function util.promisify converts. */
@@ -1325,6 +1335,7 @@ export function lowerPromisifiedDnsCall(
   member: string,
   loc: SrcLoc,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerPromisifiedDnsCall");
   const args = expr.arguments.nodes;
   if (args.some(ts.isSpreadElement)) {
     lowerer.noLowering(`the promisified dns.${member} with spread arguments`, expr);
@@ -1400,6 +1411,7 @@ export function lowerPromisifiedDnsCall(
     });
   }
   return { kind: "call", callee: name, args: [call], type: declared, loc };
+  // end unit rule lowerPromisifiedDnsCall
 }
 
 /** `new dns.Resolver(options?)` and `new dns.promises.Resolver(options?)`:

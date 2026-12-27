@@ -157,6 +157,7 @@ export function lowerGenMethodCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerGenMethodCall");
   if (lowerer.chainBlocked(access, call)) return null;
   const name = access.name.text;
   if (name !== "next" && name !== "return" && name !== "throw") return null;
@@ -240,6 +241,7 @@ export function lowerGenMethodCall(
     }
   }
   return { kind: "genResume", mode: name, gen, arg, type: resultT, loc };
+  // end unit rule lowerGenMethodCall
 }
 
 /** Whether `access` names a member the lib declares on Generator or
@@ -866,8 +868,10 @@ export function lowerForAwaitGenerator(
  * this statement's dropped result. Null when this is not a yield*
  * statement. */
 export function lowerYieldStarStatement(lowerer: Lowerer, expr: ts.Expression): IrStmt | null {
+  lowerer.unitEvents?.rules.add("lowerYieldStarStatement");
   if (!ts.isYieldExpression(expr) || expr.asteriskToken === undefined) return null;
   return { kind: "exprStmt", expr: lowerYieldStar(lowerer, expr), loc: locOf(expr) };
+  // end unit rule lowerYieldStarStatement
 }
 
 function lowerYieldStar(lowerer: Lowerer, expr: ts.YieldExpression): IrExpr {

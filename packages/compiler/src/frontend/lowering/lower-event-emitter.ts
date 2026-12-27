@@ -1003,6 +1003,7 @@ function lowerFlexListenerCall(
   onFn: "emitter.onFlex" | "emitter.onAny" = "emitter.onFlex",
   bridge = false,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerFlexListenerCall");
   if (receiver.type.kind !== "object") {
     lowerer.noLowering(
       `${member} with a nullable or non-emitter receiver`,
@@ -1105,6 +1106,7 @@ function lowerFlexListenerCall(
     type: recvT,
     loc,
   };
+  // end unit rule lowerFlexListenerCall
 }
 /** A lowered value as a checked-dynamic payload: boxed as any untyped
  * value is (records and arrays keep their identity), otherwise a refusal
@@ -1300,6 +1302,7 @@ function lowerDynListenerCall(
    * tuple is [DYN] — the adapter passes the boxed chunk through. */
   streamData: boolean,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerDynListenerCall");
   if (META_EVENTS.has(name)) {
     // The registration installs the registry's dynamic half: the listener
     // receives the event name and the added or removed listener's
@@ -1464,6 +1467,7 @@ function lowerDynListenerCall(
     type: recvT,
     loc,
   };
+  // end unit rule lowerDynListenerCall
 }
 
 /** The literal events typed code dispatches with a fixed tuple — it emits
@@ -2178,6 +2182,7 @@ export function lowerEmitterMethodCall(
   }
 
   if (member === "emit") {
+    lowerer.unitEvents?.rules.add("lowerEmitterMethodCall.emit");
     if (args.length === 0) {
       lowerer.noLowering("emit without an event name", call);
     }
@@ -2327,12 +2332,14 @@ export function lowerEmitterMethodCall(
     }
     const payload = args.slice(1).map((a, i) => lowerer.lowerExprExpecting(a, tuple[i]));
     return emitDispatchExpr(lowerer, info, name, tuple, receiver, payload, superRecv?.cls, loc);
+    // end unit rule lowerEmitterMethodCall.emit
   }
 
   // The pure-introspection members take ANY string-typed name — no tuple
   // is involved, so the literal rule has nothing to protect (a meta
   // listener naturally passes its name parameter along).
   if (member === "removeAllListeners") {
+    lowerer.unitEvents?.rules.add("lowerEmitterMethodCall.removeAllListeners");
     if (args.length > 1) {
       lowerer.noLowering(`removeAllListeners with ${args.length} arguments`, call);
     }
@@ -2346,9 +2353,11 @@ export function lowerEmitterMethodCall(
       type: receiver.type,
       loc,
     };
+    // end unit rule lowerEmitterMethodCall.removeAllListeners
   }
 
   if (member === "listenerCount") {
+    lowerer.unitEvents?.rules.add("lowerEmitterMethodCall.listenerCount");
     if (args.length !== 1 && args.length !== 2) {
       lowerer.noLowering(`listenerCount with ${args.length} arguments`, call);
     }
@@ -2373,9 +2382,11 @@ export function lowerEmitterMethodCall(
       return { kind: "libCall", fn: "emitter.countFn", args: [receiver, name, cb], type: F64, loc };
     }
     return { kind: "libCall", fn: "emitter.count", args: [receiver, name], type: F64, loc };
+    // end unit rule lowerEmitterMethodCall.listenerCount
   }
 
   if (member === "listeners" || member === "rawListeners") {
+    lowerer.unitEvents?.rules.add("lowerEmitterMethodCall.listeners");
     // listeners(): a fresh +1 closure array of the event's listeners in list
     // order, element-typed by the event's unified tuple: every registered
     // listener declared a typeEquals PREFIX of it, and calling one through
@@ -2447,17 +2458,21 @@ export function lowerEmitterMethodCall(
       type: arrayOf({ kind: "func", params: tuple, ret: { kind: "void" } }),
       loc,
     };
+    // end unit rule lowerEmitterMethodCall.listeners
   }
 
   if (member === "eventNames") {
+    lowerer.unitEvents?.rules.add("lowerEmitterMethodCall.eventNames");
     if (args.length !== 0) lowerer.noLowering(`eventNames with ${args.length} arguments`, call);
     const receiver = lowerReceiver();
     /* The registered keys: Node answers `(string | symbol)[]`, and a symbol
      * cannot ride a string array — the checked-dynamic array carries both. */
     return { kind: "libCall", fn: "emitter.names", args: [receiver], type: DYN, loc };
+    // end unit rule lowerEmitterMethodCall.eventNames
   }
 
   if (member === "setMaxListeners") {
+    lowerer.unitEvents?.rules.add("lowerEmitterMethodCall.setMaxListeners");
     if (args.length !== 1)
       lowerer.noLowering(`setMaxListeners with ${args.length} arguments`, call);
     const receiver = lowerReceiver();
@@ -2480,13 +2495,16 @@ export function lowerEmitterMethodCall(
     }
     const n = lowerer.lowerExprExpecting(args[0]!, F64);
     return { kind: "libCall", fn: "emitter.setMax", args: [receiver, n], type: receiver.type, loc };
+    // end unit rule lowerEmitterMethodCall.setMaxListeners
   }
 
   if (member === "getMaxListeners") {
+    lowerer.unitEvents?.rules.add("lowerEmitterMethodCall.getMaxListeners");
     if (args.length !== 0)
       lowerer.noLowering(`getMaxListeners with ${args.length} arguments`, call);
     const receiver = lowerReceiver();
     return { kind: "libCall", fn: "emitter.getMax", args: [receiver], type: F64, loc };
+    // end unit rule lowerEmitterMethodCall.getMaxListeners
   }
 
   return null;
@@ -2959,6 +2977,7 @@ export function lowerEmitterSuperCall(
   cls: ClassInfo,
   memberName?: string,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerEmitterSuperCall");
   const thisLocal = lowerer.resolveThis();
   if (!thisLocal) return null;
   const loc = locOf(call);
@@ -2972,6 +2991,7 @@ export function lowerEmitterSuperCall(
     undefined,
     memberName,
   );
+  // end unit rule lowerEmitterSuperCall
 }
 
 /** A typed emit that may also reach a listener registered through an
@@ -3814,6 +3834,7 @@ export function lowerEventsEmitterHelper(
     lowerer.noLowering(`events.${member} with spread arguments`, call);
   }
   if (member === "listenerCount") {
+    lowerer.unitEvents?.rules.add("lowerEventsEmitterHelper.listenerCount");
     if (args.length !== 2)
       lowerer.noLowering(`events.listenerCount with ${args.length} arguments`, call);
     const helper = helperReceiver(lowerer, member, args[0]!);
@@ -3838,8 +3859,10 @@ export function lowerEventsEmitterHelper(
       );
     }
     return { kind: "libCall", fn: "emitter.count", args: [receiver, name], type: F64, loc };
+    // end unit rule lowerEventsEmitterHelper.listenerCount
   }
   if (member === "getMaxListeners") {
+    lowerer.unitEvents?.rules.add("lowerEventsEmitterHelper.getMaxListeners");
     if (args.length !== 1)
       lowerer.noLowering(`events.getMaxListeners with ${args.length} arguments`, call);
     const helper = helperReceiver(lowerer, member, args[0]!);
@@ -3850,8 +3873,10 @@ export function lowerEventsEmitterHelper(
       type: F64,
       loc,
     };
+    // end unit rule lowerEventsEmitterHelper.getMaxListeners
   }
   if (member === "setMaxListeners") {
+    lowerer.unitEvents?.rules.add("lowerEventsEmitterHelper.setMaxListeners");
     // An omitted n is the current default, assigned again.
     if (args.length === 0) {
       return {
@@ -3905,8 +3930,10 @@ export function lowerEventsEmitterHelper(
     // The effects sit in the statements; the call answers undefined.
     const tail: IrExpr = { kind: "libCall", fn: "console.noop", args: [], type: VOID, loc };
     return { kind: "seqExpr", stmts, result: tail, type: VOID, loc };
+    // end unit rule lowerEventsEmitterHelper.setMaxListeners
   }
   if (member === "getEventListeners") {
+    lowerer.unitEvents?.rules.add("lowerEventsEmitterHelper.getEventListeners");
     if (args.length !== 2)
       lowerer.noLowering(`events.getEventListeners with ${args.length} arguments`, call);
     const helper = helperReceiver(lowerer, member, args[0]!);
@@ -3951,6 +3978,7 @@ export function lowerEventsEmitterHelper(
       type: arrayOf({ kind: "func", params: tuple, ret: { kind: "void" } }),
       loc,
     };
+    // end unit rule lowerEventsEmitterHelper.getEventListeners
   }
   return null;
 }

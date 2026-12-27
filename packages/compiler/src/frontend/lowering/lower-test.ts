@@ -944,6 +944,7 @@ export function lowerNodeTestModuleCall(
   bi: { module: string; member: string },
   loc: SrcLoc,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerNodeTestModuleCall");
   if (bi.module !== "test") return null;
   switch (bi.member) {
     case "test":
@@ -1058,6 +1059,7 @@ export function lowerNodeTestModuleCall(
       );
   }
   return null; // unreachable — noLowering throws
+  // end unit rule lowerNodeTestModuleCall
 }
 
 /** getTestContext(): the context of the test, suite or hook running in
@@ -1104,6 +1106,7 @@ export function lowerTestDirectCall(
   expr: ts.CallExpression,
   loc: SrcLoc,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerTestDirectCall");
   const callee = expr.expression;
   if (!ts.isIdentifier(callee)) return null;
   if (lowerer.builtinNamespaceModuleOf(callee) !== "test") return null;
@@ -1118,6 +1121,7 @@ export function lowerTestDirectCall(
     );
   }
   return lowerRegistration(lowerer, expr, "test(...)", loc, 0, null);
+  // end unit rule lowerTestDirectCall
 }
 
 /** t.assert.snapshot(value[, options]) and t.assert.fileSnapshot(value,
@@ -1151,12 +1155,14 @@ function lowerSnapshotAssert(
   );
   let path: IrExpr | null = null;
   if (member === "fileSnapshot") {
+    lowerer.unitEvents?.rules.add("lowerSnapshotAssert.fileSnapshot");
     const pathNode = call.arguments.nodes[1];
     path = slot(
       "%snapshotPath",
       STRING,
       pathNode ? lowerer.lowerExprExpecting(pathNode, STRING) : strLit("", loc),
     );
+    // end unit rule lowerSnapshotAssert.fileSnapshot
   }
   const serializerList = snapshotSerializers(
     lowerer,
@@ -1324,6 +1330,7 @@ export function lowerMockTimersElementCall(
   call: ts.CallExpression,
   access: ts.ElementAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerMockTimersElementCall");
   if (call.questionDotToken || access.questionDotToken) return null;
   const timers = mockTimersReceiver(lowerer, access.expression);
   if (!timers) return null;
@@ -1340,6 +1347,7 @@ export function lowerMockTimersElementCall(
     );
   }
   return lowerMockTimersCall(lowerer, call, "reset", timers.what, timers.tracker, null);
+  // end unit rule lowerMockTimersElementCall
 }
 
 /** Method-position node:test calls — one entry in lower-calls.ts's
@@ -1563,10 +1571,13 @@ export function lowerTestMethodCall(
   if (!lowerer.isStdlibMember(access)) return null;
   const args = call.arguments.nodes;
   if (member === "test") {
+    lowerer.unitEvents?.rules.add("lowerTestMethodCall.test");
     const receiver = lowerer.lowerExpr(access.expression);
     return lowerRegistration(lowerer, call, "t.test(...)", loc, 0, receiver);
+    // end unit rule lowerTestMethodCall.test
   }
   if (member === "skip" || member === "todo") {
+    lowerer.unitEvents?.rules.add("lowerTestMethodCall.skip");
     requireStatementPosition(lowerer, call, `t.${member}(...)`);
     if (args.length > 1) {
       lowerer.noLowering(
@@ -1584,6 +1595,7 @@ export function lowerTestMethodCall(
       type: VOID,
       loc,
     };
+    // end unit rule lowerTestMethodCall.skip
   }
   const hook = HOOK_WHICH[member];
   if (hook !== undefined) {
@@ -1608,6 +1620,7 @@ export function lowerTestMethodCall(
     };
   }
   if (member === "plan") {
+    lowerer.unitEvents?.rules.add("lowerTestMethodCall.plan");
     requireStatementPosition(lowerer, call, "t.plan(...)");
     if (args.length > 2) {
       lowerer.noLowering(
@@ -1681,8 +1694,10 @@ export function lowerTestMethodCall(
       type: VOID,
       loc,
     };
+    // end unit rule lowerTestMethodCall.plan
   }
   if (member === "runOnly") {
+    lowerer.unitEvents?.rules.add("lowerTestMethodCall.runOnly");
     requireStatementPosition(lowerer, call, "t.runOnly(...)");
     if (args.length > 1) {
       lowerer.noLowering(
@@ -1701,8 +1716,10 @@ export function lowerTestMethodCall(
       type: VOID,
       loc,
     };
+    // end unit rule lowerTestMethodCall.runOnly
   }
   if (member === "waitFor") {
+    lowerer.unitEvents?.rules.add("lowerTestMethodCall.waitFor");
     if (args.length > 2) {
       lowerer.noLowering(
         `t.waitFor with ${args.length} arguments`,
@@ -1771,8 +1788,10 @@ export function lowerTestMethodCall(
       },
       declared,
     );
+    // end unit rule lowerTestMethodCall.waitFor
   }
   if (member === "diagnostic") {
+    lowerer.unitEvents?.rules.add("lowerTestMethodCall.diagnostic");
     requireStatementPosition(lowerer, call, "t.diagnostic(...)");
     if (args.length !== 1) {
       lowerer.noLowering(
@@ -1784,8 +1803,10 @@ export function lowerTestMethodCall(
     const receiver = lowerer.lowerExpr(access.expression);
     const msg = lowerer.lowerExprExpecting(args[0]!, STRING);
     return { kind: "libCall", fn: "test.ctxDiagnostic", args: [receiver, msg], type: VOID, loc };
+    // end unit rule lowerTestMethodCall.diagnostic
   }
   if (member === "log") {
+    lowerer.unitEvents?.rules.add("lowerTestMethodCall.log");
     requireStatementPosition(lowerer, call, "t.log(...)");
     if (args.length < 1 || args.length > 2) {
       lowerer.noLowering(
@@ -1822,6 +1843,7 @@ export function lowerTestMethodCall(
       type: VOID,
       loc,
     };
+    // end unit rule lowerTestMethodCall.log
   }
   lowerer.noLowering(
     `TestContext.${member}`,
@@ -1981,7 +2003,9 @@ export function lowerTestCtxProperty(
     member === "signal" ||
     member === "error"
   ) {
+    lowerer.unitEvents?.rules.add("lowerTestCtxProperty.filePath");
     return lowerTestCtxValue(lowerer, expr, member);
+    // end unit rule lowerTestCtxProperty.filePath
   }
   if (member === "assert") return null; // claimed by the call path
   lowerer.noLowering(

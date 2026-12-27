@@ -273,6 +273,7 @@ export function lowerEventTargetMethodCall(
   receiverExpr: IrExpr,
   memberName?: string,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerEventTargetMethodCall");
   const member = memberName ?? (ts.isPropertyAccessExpression(access) ? access.name.text : "");
   const loc = locOf(call);
   if (call.arguments.nodes.some(ts.isSpreadElement)) {
@@ -314,6 +315,7 @@ export function lowerEventTargetMethodCall(
         loc,
       };
   return typedResult(lowerer, call, withReceiver(stmts, value, loc));
+  // end unit rule lowerEventTargetMethodCall
 }
 
 /** A read of an inherited member on a typed receiver (an Event accessor,

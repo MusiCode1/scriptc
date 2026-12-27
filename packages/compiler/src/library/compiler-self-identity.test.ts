@@ -414,3 +414,34 @@ test("unit identity keeps lowering inputs but ignores release and LLVM output ch
   await writeFile(manifest, JSON.stringify({ version: "1.1", main: "other.js" }));
   expect((await identity()).units).not.toBe(initial.units);
 });
+
+test("a lowering rule edit preserves the shared key only inside a tracked branch", async () => {
+  const root = await fixture();
+  const dir = join(root, "dist", "frontend", "lowering");
+  await mkdir(dir, { recursive: true });
+  const signature = async (guard: string, body: string) => {
+    await writeFile(
+      join(dir, "lower-example.js"),
+      [
+        guard,
+        '    lowerer.unitEvents?.rules.add("Object.assign");',
+        body,
+        "    // end unit rule Object.assign",
+        "}",
+      ].join("\n"),
+    );
+    const rules: Record<string, string> = {};
+    const { dependencies } = await compilerImplementationIdentity(true, root);
+    return {
+      shared: await unitImplementationDigest(dependencies, root, rules),
+      rule: rules["Object.assign"],
+    };
+  };
+  const old = await signature("if (assign) {", "    return 1;");
+  const edit = await signature("if (assign) {", "    return 2;");
+  expect(old.rule).toBeDefined();
+  expect(edit.rule).not.toBe(old.rule);
+  expect(edit.shared).toBe(old.shared);
+  expect((await signature("if (other) {", "    return 1;")).shared).not.toBe(old.shared);
+  expect((await signature("if (assign) {", "} else {")).shared).not.toBe(old.shared);
+});

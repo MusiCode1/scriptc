@@ -160,8 +160,9 @@ async function writeInstallDigest(
 export async function unitImplementationDigest(
   dependencies: readonly CompilerImplementationDependency[],
   root = compilerImplementationRoot(),
+  rules: Record<string, string> = {},
 ): Promise<string> {
-  const hash = createHash("sha256").update("scriptc-lowering-units-v1\0");
+  const hash = createHash("sha256").update("scriptc-lowering-units-v2\0");
   for (const entry of dependencies) {
     if (entry.kind !== "file") continue;
     const name = relative(root, entry.path).split(sep).join("/");
@@ -175,6 +176,37 @@ export async function unitImplementationDigest(
     )
       continue;
     let content = entry.content;
+    // The dispatch condition and the dependency read stay in the shared key.
+    // Only the body after the read can vary without affecting other units.
+    if (/^(src|dist)\/frontend\/lowering\/lower-[\w-]+\.[jt]s$/.test(name)) {
+      const bytes = await readFile(entry.path);
+      if (fileContent(bytes) !== content) throw new Error("lowering rules changed during scan");
+      const shared = bytes
+        .toString("utf8")
+        .replace(
+          /^( +lowerer\.unitEvents\?\.rules\.add\("([\w.]+)"\);\n)([\s\S]*?)(^ +\/\/ end unit rule \2$)/gm,
+          (block: string, start: string, id: string, body: string, end: string) => {
+            const indent = start.indexOf("lowerer");
+            if (
+              body.includes("end unit rule") ||
+              body.includes("unitEvents?.rules.add") ||
+              body
+                .split("\n")
+                .some((line) => line.trim() && !line.startsWith(" ".repeat(indent))) ||
+              !end.startsWith(" ".repeat(indent) + "//")
+            )
+              return block;
+            rules[id] = createHash("sha256")
+              .update(rules[id] ?? "")
+              .update(name)
+              .update("\0")
+              .update(body)
+              .digest("hex");
+            return start + end;
+          },
+        );
+      content = fileContent(Buffer.from(shared));
+    }
     if (name === "package.json") {
       const bytes = await readFile(entry.path);
       if (fileContent(bytes) !== content) throw new Error("compiler package changed during scan");

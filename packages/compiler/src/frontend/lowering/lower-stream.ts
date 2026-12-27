@@ -2303,6 +2303,7 @@ export function lowerStreamSuperCall(
   loc: SrcLoc,
   blame: ts.Node,
 ): IrStmt[] {
+  lowerer.unitEvents?.rules.add("lowerStreamSuperCall");
   const cls = base.def.name;
   const thisType: IrType = { kind: "object", className: info.def.name };
   if (argNodes.length > 1) {
@@ -2503,6 +2504,7 @@ export function lowerStreamSuperCall(
   }
   out.push(...streamOptionFollowUps(parsed, thisRef, thisType, loc));
   return out;
+  // end unit rule lowerStreamSuperCall
 }
 
 /* ── the underscore-method assignment surface ─────────────────────────── */
@@ -2717,6 +2719,7 @@ export function lowerStreamStaticCall(
     isJsSourceFile(ts.getSourceFileOfNode(call)) &&
     ts.isObjectLiteralExpression(call.arguments.nodes[1]!)
   ) {
+    lowerer.unitEvents?.rules.add("lowerStreamStaticCall.toWeb");
     for (const p of call.arguments.nodes[1]!.properties.nodes) {
       if (ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === "type") {
         const t = lowerer.typeOf(p.initializer);
@@ -2736,6 +2739,7 @@ export function lowerStreamStaticCall(
         }
       }
     }
+    // end unit rule lowerStreamStaticCall.toWeb
   }
   if (member === "fromWeb" && cls === "%Readable") return lowerReadableFromWeb(lowerer, call, loc);
   if (member === "toWeb" && cls === "%Readable") return lowerReadableToWeb(lowerer, call, loc);
@@ -2746,7 +2750,9 @@ export function lowerStreamStaticCall(
   // Readable.isDisturbed is stream.isDisturbed, which every stream class
   // inherits from the module's legacy Stream.
   if (member === "isDisturbed") {
+    lowerer.unitEvents?.rules.add("lowerStreamStaticCall.isDisturbed");
     return lowerStreamPredicate(lowerer, call, `${cls.slice(1)}.isDisturbed`, 2, loc);
+    // end unit rule lowerStreamStaticCall.isDisturbed
   }
   if (member !== "from") {
     lowerer.noLowering(`${cls.slice(1)}.${member}`, call);
@@ -5018,6 +5024,7 @@ export function lowerStreamModuleCall(
   bi: { module: string; member: string },
   loc: SrcLoc,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerStreamModuleCall");
   if (bi.module === "stream/web") {
     // ReadableStreamTee(stream[, cloneForBranch2]): the module's one
     // function export beside the web stream classes, which lower through
@@ -5113,6 +5120,7 @@ export function lowerStreamModuleCall(
     return null;
   }
   return lowerStreamModuleCallbackCall(lowerer, call, bi, loc);
+  // end unit rule lowerStreamModuleCall
 }
 
 /** stream/promises pipeline(...stages[, options]), for one branch of
@@ -5186,6 +5194,7 @@ function lowerStreamModuleCallbackCall(
   bi: { module: string; member: string },
   loc: SrcLoc,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerStreamModuleCallbackCall");
   if (bi.module === "stream/consumers") {
     const args = call.arguments.nodes;
     // text/json/buffer/arrayBuffer/blob/bytes(stream) → a pending promise
@@ -5455,6 +5464,7 @@ function lowerStreamModuleCallbackCall(
   }
 
   return null;
+  // end unit rule lowerStreamModuleCallbackCall
 }
 
 /** pipeline(...stages, callback), for one branch of lowerDynStagePipeline's
@@ -8823,6 +8833,7 @@ export function lowerStreamMethodCall(
 ): IrExpr | null {
   const member = access.name.text;
   if (member === "wrap") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.wrap");
     const wrapSides = streamSidesOf(lowerer, info);
     if (wrapSides !== "r" && wrapSides !== "rw") return null;
     const loc = locOf(call);
@@ -8864,8 +8875,10 @@ export function lowerStreamMethodCall(
       type: receiver.type,
       loc,
     };
+    // end unit rule lowerStreamMethodCall.wrap
   }
   if (member === "iterator") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.iterator");
     const sides = streamSidesOf(lowerer, info);
     if (sides !== "r" && sides !== "rw") return null;
     const loc = locOf(call);
@@ -8922,6 +8935,7 @@ export function lowerStreamMethodCall(
       type: DYN,
       loc,
     };
+    // end unit rule lowerStreamMethodCall.iterator
   }
   if (STREAM_OPERATORS.has(member)) {
     const opSides = streamSidesOf(lowerer, info);
@@ -8929,10 +8943,12 @@ export function lowerStreamMethodCall(
       return lowerStreamOperator(lowerer, call, access, member);
   }
   if (member === "compose") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.compose");
     const composeSides = streamSidesOf(lowerer, info);
     return composeSides === "r" || composeSides === "rw"
       ? lowerReadableCompose(lowerer, call, access)
       : null;
+    // end unit rule lowerStreamMethodCall.compose
   }
   if (!STREAM_API_MEMBERS.has(member)) return null;
   const sides = streamSidesOf(lowerer, info);
@@ -9141,6 +9157,7 @@ export function lowerStreamMethodCall(
   };
 
   if (member === "push" || member === "unshift") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.push");
     requireSide(readableSide, member);
     if (args.length === 0 || args.length > 2) {
       lowerer.noLowering(
@@ -9241,9 +9258,11 @@ export function lowerStreamMethodCall(
       type: BOOL,
       loc,
     };
+    // end unit rule lowerStreamMethodCall.push
   }
 
   if (member === "read") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.read");
     requireSide(readableSide, "read");
     if (args.length > 1) lowerer.noLowering(`read with ${args.length} arguments`, call);
     const receiver = streamReceiverExpr(lowerer, access.expression);
@@ -9274,9 +9293,11 @@ export function lowerStreamMethodCall(
       loc,
     };
     return lowerer.maybeNarrow(read, call);
+    // end unit rule lowerStreamMethodCall.read
   }
 
   if (member === "pause" || member === "resume") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.pause");
     requireSide(readableSide, member);
     if (args.length !== 0) lowerer.noLowering(`${member} with arguments`, call);
     const receiver = streamReceiverExpr(lowerer, access.expression);
@@ -9287,16 +9308,20 @@ export function lowerStreamMethodCall(
       type: receiver.type,
       loc,
     };
+    // end unit rule lowerStreamMethodCall.pause
   }
 
   if (member === "isPaused") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.isPaused");
     requireSide(readableSide, "isPaused");
     if (args.length !== 0) lowerer.noLowering(`isPaused with arguments`, call);
     const receiver = streamReceiverExpr(lowerer, access.expression);
     return { kind: "libCall", fn: "readable.isPaused", args: [receiver], type: BOOL, loc };
+    // end unit rule lowerStreamMethodCall.isPaused
   }
 
   if (member === "pipe") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.pipe");
     requireSide(readableSide, "pipe");
     if (args.length === 0 || args.length > 2) {
       lowerer.noLowering(
@@ -9367,9 +9392,11 @@ export function lowerStreamMethodCall(
       type: dst.type,
       loc,
     };
+    // end unit rule lowerStreamMethodCall.pipe
   }
 
   if (member === "unpipe") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.unpipe");
     requireSide(readableSide, "unpipe");
     if (args.length > 1) lowerer.noLowering(`unpipe with ${args.length} arguments`, call);
     const receiver = streamReceiverExpr(lowerer, access.expression);
@@ -9429,9 +9456,11 @@ export function lowerStreamMethodCall(
       };
     }
     return { kind: "libCall", fn: "readable.unpipe", args: [receiver], type: receiver.type, loc };
+    // end unit rule lowerStreamMethodCall.unpipe
   }
 
   if (member === "destroy") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.destroy");
     if (args.length > 1) lowerer.noLowering(`destroy with ${args.length} arguments`, call);
     const receiver = streamReceiverExpr(lowerer, access.expression);
     if (args[0] !== undefined) {
@@ -9459,9 +9488,11 @@ export function lowerStreamMethodCall(
       };
     }
     return { kind: "libCall", fn: "stream.destroy", args: [receiver], type: receiver.type, loc };
+    // end unit rule lowerStreamMethodCall.destroy
   }
 
   if (member === "write") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.write");
     requireSide(writableSide, "write");
     if (args.length === 0 || args.length > 3) {
       lowerer.noLowering(`write with ${args.length} arguments`, call);
@@ -9615,9 +9646,11 @@ export function lowerStreamMethodCall(
       return { kind: "libCall", fn, args: [receiver, chunk, cb], type: BOOL, loc };
     }
     return { kind: "libCall", fn, args: [receiver, chunk], type: BOOL, loc };
+    // end unit rule lowerStreamMethodCall.write
   }
 
   if (member === "end") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.end");
     requireSide(writableSide, "end");
     if (args.length > 3) lowerer.noLowering(`end with ${args.length} arguments`, call);
     // Forms: (), (cb), (chunk), (chunk, cb), (chunk, encoding, cb).
@@ -9685,9 +9718,11 @@ export function lowerStreamMethodCall(
       type: receiver.type,
       loc,
     };
+    // end unit rule lowerStreamMethodCall.end
   }
 
   if (member === "cork" || member === "uncork") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.cork");
     requireSide(writableSide, member);
     if (args.length !== 0) lowerer.noLowering(`${member} with arguments`, call);
     const receiver = streamReceiverExpr(lowerer, access.expression);
@@ -9698,9 +9733,11 @@ export function lowerStreamMethodCall(
       type: VOID,
       loc,
     };
+    // end unit rule lowerStreamMethodCall.cork
   }
 
   if (member === "setEncoding") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.setEncoding");
     requireSide(readableSide, "setEncoding");
     if (args.length !== 1) {
       lowerer.noLowering(
@@ -9718,9 +9755,11 @@ export function lowerStreamMethodCall(
       type: receiver.type,
       loc,
     };
+    // end unit rule lowerStreamMethodCall.setEncoding
   }
 
   if (member === "setDefaultEncoding") {
+    lowerer.unitEvents?.rules.add("lowerStreamMethodCall.setDefaultEncoding");
     // The write-side default: lowercased and validated (ERR_UNKNOWN_ENCODING,
     // thrown) at run time; answers the stream.
     requireSide(writableSide, "setDefaultEncoding");
@@ -9735,6 +9774,7 @@ export function lowerStreamMethodCall(
       type: receiver.type,
       loc,
     };
+    // end unit rule lowerStreamMethodCall.setDefaultEncoding
   }
 
   return null;
@@ -9750,6 +9790,7 @@ export function lowerStreamAsyncDisposeCall(
   lowerer: Lowerer,
   call: ts.CallExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerStreamAsyncDisposeCall");
   const access = call.expression;
   if (!ts.isElementAccessExpression(access) || access.questionDotToken || call.questionDotToken) {
     return null;
@@ -9777,6 +9818,7 @@ export function lowerStreamAsyncDisposeCall(
     locOf(call),
     call,
   );
+  // end unit rule lowerStreamAsyncDisposeCall
 }
 
 /** The stream subclasses below `info` that declare their own concrete

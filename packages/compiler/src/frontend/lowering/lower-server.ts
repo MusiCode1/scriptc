@@ -1081,6 +1081,7 @@ export function lowerNetConnectCall(
   member: string,
   loc: SrcLoc,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerNetConnectCall");
   const args = expr.arguments.nodes;
   // A JavaScript call site reads its arguments at run time: Node's
   // normalizeArgs and Socket.prototype.connect ladder walk the values
@@ -1199,6 +1200,7 @@ export function lowerNetConnectCall(
     [],
   );
   return { kind: "libCall", fn: "net.connectCb", args: [port, host, cb], type: NETSOCKET_T, loc };
+  // end unit rule lowerNetConnectCall
 }
 
 export function lowerNetModuleCall(
@@ -1207,6 +1209,7 @@ export function lowerNetModuleCall(
   bi: { module: string; member: string },
   loc: SrcLoc,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerNetModuleCall");
   if (bi.module === "http") return lowerHttpModuleCall(lowerer, expr, bi, loc);
   if (bi.module === "https") return lowerHttpsModuleCall(lowerer, expr, bi, loc);
   if (bi.module === "tls") return lowerTlsModuleCall(lowerer, expr, bi, loc);
@@ -1311,6 +1314,7 @@ export function lowerNetModuleCall(
     "createServer, connect, and createConnection are the lowered net module functions",
     lowerer.resolveValueSymbol(expr.expression as ts.Identifier),
   );
+  // end unit rule lowerNetModuleCall
 }
 
 /** A trailing argument of a dynamic net call as Node's normalizeArgs reads
@@ -2224,6 +2228,7 @@ function lowerNetServerMethodCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerNetServerMethodCall");
   if (lowerer.mapTypeOf(lowerer.typeOf(access.expression))?.kind !== "netServer") return null;
   if (!lowerer.isStdlibMember(access)) return null;
   const name = access.name.text;
@@ -3685,6 +3690,7 @@ function lowerNetServerMethodCall(
     'listen, close, address().port, emit("connection", socket), and on/once of connection/request/upgrade/error/close/listening/sessionError are the supported Server members',
     lowerer.checker.getSymbolAtLocation(access.name),
   );
+  // end unit rule lowerNetServerMethodCall
 }
 
 /** Whether a setEncoding call can reach some net.Socket in this program:
@@ -3826,6 +3832,7 @@ function lowerNetSocketMethodCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerNetSocketMethodCall");
   if (lowerer.mapTypeOf(lowerer.typeOf(access.expression))?.kind !== "netSocket") return null;
   if (!lowerer.isStdlibMember(access)) return null;
   const name = access.name.text;
@@ -4831,6 +4838,7 @@ function lowerNetSocketMethodCall(
     "write, end, destroy, pipe, setTimeout, setKeepAlive, setNoDelay, the address fields, read, unshift, and on/once of data/end/close/error/connect/ready/timeout/readable are the supported Socket members",
     lowerer.checker.getSymbolAtLocation(access.name),
   );
+  // end unit rule lowerNetSocketMethodCall
 }
 
 /** The method-call dispatch for both server-surface receiver kinds — one
@@ -4841,6 +4849,7 @@ export function lowerServerMethodCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerServerMethodCall");
   if (call.questionDotToken || (access.questionDotToken && !lowerer.chainHandled.has(access)))
     return null;
   return (
@@ -4853,6 +4862,7 @@ export function lowerServerMethodCall(
     lowerHttpResMethodCall(lowerer, call, access) ??
     lowerHttpClientMethodCall(lowerer, call, access)
   );
+  // end unit rule lowerServerMethodCall
 }
 
 /** The `{ ...req.headers }` SNAPSHOT helper, interned per target shape —
@@ -5054,6 +5064,7 @@ function lowerH2SessionMethodCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerH2SessionMethodCall");
   if (lowerer.mapTypeOf(lowerer.typeOf(access.expression))?.kind !== "http2Session") return null;
   if (!lowerer.isStdlibMember(access)) return null;
   const name = access.name.text;
@@ -5611,6 +5622,7 @@ function lowerH2SessionMethodCall(
     call,
     "close/destroy/request/settings/ping and on(...) are the lowered session members",
   );
+  // end unit rule lowerH2SessionMethodCall
 }
 
 /** Method calls on ClientHttp2Stream / ServerHttp2Stream receivers. */
@@ -5620,6 +5632,7 @@ function lowerH2StreamMethodCall(
   access: ts.PropertyAccessExpression,
   receiverOverride?: IrExpr,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerH2StreamMethodCall");
   const compatReqStream =
     ts.isPropertyAccessExpression(access.expression) &&
     access.expression.name.text === "stream" &&
@@ -6170,6 +6183,7 @@ function lowerH2StreamMethodCall(
     call,
     "respond/sendTrailers/additionalHeaders/write/end/close/destroy/setEncoding/resume/pause/setTimeout/priority and on(...) are the lowered stream members",
   );
+  // end unit rule lowerH2StreamMethodCall
 }
 
 /** A compatibility request's `req.stream?.method(...)`: the static Node
@@ -6180,6 +6194,7 @@ export function lowerCompatReqStreamOptionalCall(
   lowerer: Lowerer,
   call: ts.CallExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerCompatReqStreamOptionalCall");
   if (!ts.isPropertyAccessExpression(call.expression) || !call.expression.questionDotToken)
     return null;
   const stream = call.expression.expression;
@@ -6210,6 +6225,7 @@ export function lowerCompatReqStreamOptionalCall(
   });
   if (body === null) return null;
   return { kind: "optChain", id, receiver: guarded, body, type: VOID, loc };
+  // end unit rule lowerCompatReqStreamOptionalCall
 }
 
 /** The composed `server.address().port` read — the crypto
@@ -7928,6 +7944,7 @@ function lowerHttpModuleCall(
   bi: { module: string; member: string },
   loc: SrcLoc,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerHttpModuleCall");
   if (bi.member === "validateHeaderName") {
     requireStatementPosition(lowerer, expr, "http.validateHeaderName(...)");
     if (
@@ -8007,6 +8024,7 @@ function lowerHttpModuleCall(
     "createServer, Server, request, get, setMaxIdleHTTPParsers, validateHeaderName, and validateHeaderValue are the lowered http module functions",
     lowerer.resolveValueSymbol(expr.expression as ts.Identifier),
   );
+  // end unit rule lowerHttpModuleCall
 }
 
 /** A cert/key value typed `Uint8Array | undefined` (the Promise.all
@@ -8412,6 +8430,7 @@ function lowerTlsServerOptionsOrDyn(
  * callback (and 'secureConnect'/'connect' listeners) fires
  * post-handshake — Node's secureConnect timing. */
 function lowerTlsConnectCall(lowerer: Lowerer, expr: ts.CallExpression, loc: SrcLoc): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerTlsConnectCall");
   const args = expr.arguments.nodes;
   const FORMS_HINT =
     "the supported forms are connect(options[, cb]) and connect(port[, host][, options][, cb]) — options implement port/host/socket/rejectUnauthorized/ca/cert/key/servername/ALPNProtocols/minVersion/maxVersion/timeout";
@@ -8553,6 +8572,7 @@ function lowerTlsConnectCall(lowerer: Lowerer, expr: ts.CallExpression, loc: Src
   return cb !== null
     ? { kind: "libCall", fn: "tls.connectCb", args: [port, host, opts, cb], type: NETSOCKET_T, loc }
     : { kind: "libCall", fn: "tls.connect", args: [port, host, opts], type: NETSOCKET_T, loc };
+  // end unit rule lowerTlsConnectCall
 }
 
 /** `new tls.Server(options[, secureConnectionListener])`: Node's Server
@@ -8716,6 +8736,7 @@ function lowerTlsModuleCall(
   bi: { module: string; member: string },
   loc: SrcLoc,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerTlsModuleCall");
   const args = expr.arguments.nodes;
   if (bi.member === "createServer") {
     return lowerTlsCreateServer(lowerer, expr, args, loc);
@@ -8854,6 +8875,7 @@ function lowerTlsModuleCall(
       "createServer({ cert, key }, handler) and createSecureContext({ cert, key }) are the lowered tls module functions",
     lowerer.resolveValueSymbol(expr.expression as ts.Identifier),
   );
+  // end unit rule lowerTlsModuleCall
 }
 
 /** The tls.rootCertificates VALUE read (any import spelling): the same
@@ -9190,7 +9212,9 @@ export function lowerHttpClientFnCall(
   binding: HttpClientFnBinding,
   loc: SrcLoc,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerHttpClientFnCall");
   return lowerHttpClientCall(lowerer, expr, binding.member, loc, binding);
+  // end unit rule lowerHttpClientFnCall
 }
 
 /** A call through an immutable alias of a client function
@@ -9203,9 +9227,11 @@ export function lowerHttpClientFnRefCall(
   ref: { module: "http" | "https"; member: "request" | "get" },
   loc: SrcLoc,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerHttpClientFnRefCall");
   return ref.module === "https"
     ? lowerHttpsModuleCall(lowerer, expr, ref, loc)
     : lowerHttpModuleCall(lowerer, expr, ref, loc);
+  // end unit rule lowerHttpClientFnRefCall
 }
 
 /** Module-function calls on https import bindings: createServer(options,
@@ -9217,6 +9243,7 @@ function lowerHttpsModuleCall(
   bi: { module: string; member: string },
   loc: SrcLoc,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerHttpsModuleCall");
   const args = expr.arguments.nodes;
   if (bi.member === "createServer") {
     if (args.length < 1 || args.length > 2) {
@@ -9301,6 +9328,7 @@ function lowerHttpsModuleCall(
     "createServer, request, and get are the lowered https module functions",
     lowerer.resolveValueSymbol(expr.expression as ts.Identifier),
   );
+  // end unit rule lowerHttpsModuleCall
 }
 
 /** The h2 SESSION-tuning options of http2.createSecureServer. This slice
@@ -9416,6 +9444,7 @@ function lowerHttp2ModuleCall(
   bi: { module: string; member: string },
   loc: SrcLoc,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerHttp2ModuleCall");
   const args = expr.arguments.nodes;
   if (bi.member === "createServer") {
     // The REAL h2c server (scr_http2.c). An options object literal is
@@ -10002,6 +10031,7 @@ function lowerHttp2ModuleCall(
       "createSecureServer({ allowHTTP1: true, cert, key }) and the h2-only form are lowered",
     lowerer.resolveValueSymbol(expr.expression as ts.Identifier),
   );
+  // end unit rule lowerHttp2ModuleCall
 }
 
 /** The scalar request options the literal walk lowers, with the type it
@@ -10157,6 +10187,7 @@ function lowerHttpClientCall(
   loc: SrcLoc,
   secure: boolean | HttpClientFnBinding = false,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerHttpClientCall");
   const binding = typeof secure === "object" ? secure : null;
   const secureish = binding !== null || secure === true;
   /** The binding's secure condition: the declaration-time capture when the
@@ -10950,6 +10981,7 @@ function lowerHttpClientCall(
           ? "http.requestAgentCb"
           : "http.requestCb";
   return withSignal({ kind: "libCall", fn, args: [...base, cb], type: HTTPCLIENTREQ_T, loc });
+  // end unit rule lowerHttpClientCall
 }
 
 /** The headers option of http.request: an object literal with literal
@@ -11294,6 +11326,7 @@ function lowerHttpClientMethodCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerHttpClientMethodCall");
   if (lowerer.mapTypeOf(lowerer.typeOf(access.expression))?.kind !== "httpClientReq") return null;
   if (!lowerer.isStdlibMember(access)) return null;
   const name = access.name.text;
@@ -11804,6 +11837,7 @@ function lowerHttpClientMethodCall(
     "header reads/mutations, write, end, destroy, and on/once of response/error/timeout/close are the supported ClientRequest members",
     lowerer.checker.getSymbolAtLocation(access.name),
   );
+  // end unit rule lowerHttpClientMethodCall
 }
 
 /** True when `node` is the h2-only stream/session CALL shape —
@@ -12015,6 +12049,7 @@ function lowerHttpReqMethodCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerHttpReqMethodCall");
   if (lowerer.mapTypeOf(lowerer.typeOf(access.expression))?.kind !== "httpReq") return null;
   if (!lowerer.isStdlibMember(access)) return null;
   const name = access.name.text;
@@ -12315,6 +12350,7 @@ function lowerHttpReqMethodCall(
     "url, method, statusCode, statusMessage, socket, headers/rawHeaders reads, resume, destroy, pipe, unpipe, and on/once/off of data/end/error/close are the supported IncomingMessage members",
     lowerer.checker.getSymbolAtLocation(access.name),
   );
+  // end unit rule lowerHttpReqMethodCall
 }
 
 /** Method calls on ServerResponse receivers: setHeader/writeHead/write/
@@ -12409,6 +12445,7 @@ function lowerHttpResMethodCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerHttpResMethodCall");
   if (lowerer.mapTypeOf(lowerer.typeOf(access.expression))?.kind !== "httpRes") return null;
   if (!lowerer.isStdlibMember(access)) return null;
   const name = access.name.text;
@@ -13576,6 +13613,7 @@ function lowerHttpResMethodCall(
     "setHeader, appendHeader, getHeader, hasHeader, removeHeader, writeHead, writeContinue, writeProcessing, writeEarlyHints, setTimeout, write, end, destroy, response state reads, and on/once/off of close/finish/prefinish/drain are the supported ServerResponse members",
     lowerer.checker.getSymbolAtLocation(access.name),
   );
+  // end unit rule lowerHttpResMethodCall
 }
 
 /** `server[Symbol.asyncDispose]()`: Node's `promisify(this.close)()`, the
@@ -13585,6 +13623,7 @@ export function lowerNetServerAsyncDisposeCall(
   lowerer: Lowerer,
   call: ts.CallExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerNetServerAsyncDisposeCall");
   const access = call.expression;
   if (!ts.isElementAccessExpression(access) || access.questionDotToken || call.questionDotToken) {
     return null;
@@ -13605,4 +13644,5 @@ export function lowerNetServerAsyncDisposeCall(
     type: { kind: "promise", inner: VOID },
     loc: locOf(call),
   };
+  // end unit rule lowerNetServerAsyncDisposeCall
 }

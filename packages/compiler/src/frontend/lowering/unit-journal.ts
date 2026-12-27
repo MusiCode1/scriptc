@@ -102,6 +102,7 @@ export interface JournalEvent {
 
 /** One unit's record. */
 export interface UnitRecord {
+  readonly rules?: readonly string[];
   readonly name: string;
   /** The unit's function (encodeRecordFunction), or null when the unit
    * lowered to nothing. */
@@ -274,6 +275,7 @@ export function flagScalar(name: string, get: () => boolean, set: () => void): J
 
 /** The events of the unit being recorded (Lowerer.unitEvents). */
 export class UnitEvents {
+  readonly rules = new Set<string>();
   readonly events: JournalEvent[] = [];
   /** Entries the unit changes in place, which its IR cannot show: a table
    * only grows by addition, so a write to an entry another unit added is not
@@ -536,7 +538,15 @@ export function recordUnit(
     });
   if (reasons.length > 0) return { record: null, reasons, fn, before, lowerMs, files: null };
   return {
-    record: { name, fn: encoded?.fn ?? null, poisoned, events, tables: added, reads },
+    record: {
+      name,
+      ...(recorder.rules.size ? { rules: [...recorder.rules] } : {}),
+      fn: encoded?.fn ?? null,
+      poisoned,
+      events,
+      tables: added,
+      reads,
+    },
     reasons,
     fn,
     before,

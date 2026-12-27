@@ -62,9 +62,12 @@ test("the actual pass's stream representation and compiler namespace scope reuse
       readOnly: false,
       roots: null,
     };
-    const open = (compiler: string, mode = pass) =>
+    const open = (compiler: string, mode = pass, rule = "a") =>
       UnitReuse.open(
-        { ...directoryUnitStore(root, compiler), journalDirectory: join(root, compiler) },
+        {
+          ...directoryUnitStore(root, compiler, { "Object.assign": rule }),
+          journalDirectory: join(root, compiler),
+        },
         program,
         [],
         hooks,
@@ -75,11 +78,44 @@ test("the actual pass's stream representation and compiler namespace scope reuse
       const reuse = open("compiler-v1");
       const record = { name: "unit", fn: null, poisoned: false, events: [], tables: {}, reads: {} };
       reuse.note("unit", "source.ts", record, false, null);
+      reuse.note(
+        "merge",
+        "source.ts",
+        { ...record, name: "merge", rules: ["Object.assign"] },
+        false,
+        null,
+      );
       reuse.flush();
     });
     expect(open("compiler-v1").candidate("unit", "source.ts", source, [])?.record.name).toBe(
       "unit",
     );
+    const revised = open("compiler-v1", pass, "b");
+    expect(revised.candidate("unit", "source.ts", source, [])?.record.name).toBe("unit");
+    expect(revised.candidate("merge", "source.ts", source, [])).toBeNull();
+    observeFrontendInputs(() => {
+      revised.note(
+        "merge",
+        "source.ts",
+        {
+          name: "merge",
+          fn: null,
+          poisoned: false,
+          events: [],
+          tables: {},
+          reads: {},
+          rules: ["Object.assign"],
+        },
+        false,
+        null,
+      );
+      revised.flush();
+    });
+    for (const version of ["a", "b"]) {
+      expect(
+        open("compiler-v1", pass, version).candidate("merge", "source.ts", source, [])?.record.name,
+      ).toBe("merge");
+    }
     for (const dynNodeStreams of [false, true]) {
       const reuse = open("compiler-v1", { ...pass, generalNodeStreams: true, dynNodeStreams });
       expect(reuse.candidate("unit", "source.ts", source, [])).toBeNull();

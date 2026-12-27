@@ -34,19 +34,22 @@ export async function coverageCompilerIdentity(
   return cachedCompilerIdentity(directory, hashIfStale, "full");
 }
 
-export function unitCompilerIdentity(directory: string): Promise<{ digest: string } | null> {
-  return cachedCompilerIdentity(directory, true, "units-v1");
+export function unitCompilerIdentity(
+  directory: string,
+): Promise<{ digest: string; rules?: Record<string, string> } | null> {
+  return cachedCompilerIdentity(directory, true, "units-v2");
 }
 
 async function cachedCompilerIdentity(
   directory: string,
   hashIfStale: boolean,
-  scope: "full" | "units-v1",
-): Promise<{ digest: string } | null> {
+  scope: "full" | "units-v2",
+): Promise<{ digest: string; rules?: Record<string, string> } | null> {
   const proofPath = join(directory, "compiler-identity.json");
   try {
     const proof = JSON.parse(await readFile(proofPath, "utf8")) as {
       scope?: string;
+      rules?: Record<string, string>;
       root: string;
       digest: string;
       dependencies: CompilerImplementationDependency[];
@@ -57,16 +60,21 @@ async function cachedCompilerIdentity(
       /^[0-9a-f]{64}$/.test(proof.digest) &&
       (await compilerImplementationDependenciesStillMatch(proof.dependencies))
     )
-      return { digest: proof.digest };
+      return { digest: proof.digest, ...(proof.rules ? { rules: proof.rules } : {}) };
   } catch {
     // No proof yet, or an unreadable one.
   }
   if (!hashIfStale) return null;
   const identity = await compilerImplementationIdentity(true);
+  const rules: Record<string, string> = {};
   const digest =
     scope === "full"
       ? identity.digest
-      : await unitImplementationDigest(identity.dependencies).catch(() => null);
+      : await unitImplementationDigest(
+          identity.dependencies,
+          compilerImplementationRoot(),
+          rules,
+        ).catch(() => null);
   if (digest === null) return null;
   try {
     await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -76,6 +84,7 @@ async function cachedCompilerIdentity(
       JSON.stringify({
         root: compilerImplementationRoot(),
         scope,
+        rules,
         digest,
         dependencies: identity.dependencies,
       }),
@@ -84,7 +93,7 @@ async function cachedCompilerIdentity(
   } catch {
     // The proof is an optimization; the digest stands without it.
   }
-  return { digest };
+  return { digest, rules };
 }
 
 /** An exact verdict-cache hit for `scriptc coverage`, or null (the caller

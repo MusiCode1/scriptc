@@ -82,6 +82,7 @@ import { RESPONSE_OWN_MEMBERS } from "./lower-stdlib.js";
  * entry by everything the lowered module depends on besides the program's
  * sources: the compiler, the entry, the options and the target. */
 export interface UnitStore {
+  readonly rules?: Readonly<Record<string, string>>;
   /** Private namespace for opt-in batches, already scoped to compiler and build options. */
   readonly journalDirectory?: string;
   /** The program entry the last build with the same key wrote, or null. */
@@ -109,7 +110,11 @@ export interface UnitReuseHooks {
 /** A unit store in `directory`: the program entry for `key` under
  * `program/`, file entries by content digest under `files/`. Failing reads
  * are misses and failing writes leave the store as it was. */
-export function directoryUnitStore(directory: string, key: string): UnitStore {
+export function directoryUnitStore(
+  directory: string,
+  key: string,
+  rules: Readonly<Record<string, string>> = {},
+): UnitStore {
   const read = (path: string): Uint8Array | null => {
     try {
       return readFileSync(path);
@@ -130,6 +135,7 @@ export function directoryUnitStore(directory: string, key: string): UnitStore {
   };
   const programPath = join(directory, "program", key);
   return {
+    rules,
     ...(process.env["SCRIPTC_INCR_DURABLE"] === "1"
       ? { journalDirectory: join(directory, "journal-v1", key) }
       : {}),
@@ -158,7 +164,7 @@ export function unitReuseVerify(): boolean {
 
 /** The first line of a program entry and of a file entry. */
 const PROGRAM_MAGIC = "scriptc-units-program-2";
-const FILE_MAGIC = "scriptc-units-file-4";
+const FILE_MAGIC = "scriptc-units-file-5";
 
 /** A unit's record as an entry holds it, with the files other than the
  * unit's own whose source positions the record holds. The function is in
@@ -166,6 +172,7 @@ const FILE_MAGIC = "scriptc-units-file-4";
  * in it reads back with its own key order, which frontend passes and the
  * IR's text depend on, and in the record's JSON otherwise. */
 interface StoredUnit {
+  readonly versions: readonly string[];
   readonly record: UnitRecord;
   readonly files: readonly string[];
   readonly bytes: Buffer | null;
@@ -173,12 +180,18 @@ interface StoredUnit {
 
 /** A recorded unit as an entry holds it. `named` are the files the fields
  * named `file` in its binary function hold (RecordedUnit.files). */
-function storedUnit(record: UnitRecord, named: readonly string[] | null, own: string): StoredUnit {
+function storedUnit(
+  record: UnitRecord,
+  named: readonly string[] | null,
+  own: string,
+  store: UnitStore,
+): StoredUnit {
+  const versions = (record.rules ?? []).map((id) => store.rules?.[id] ?? "");
   const files = positionFiles(record, named, own);
   const fn = record.fn;
-  if (fn === null || typeof fn === "string") return { record, files, bytes: null };
+  if (fn === null || typeof fn === "string") return { record, versions, files, bytes: null };
   const bytes = Buffer.from(fn.buffer, fn.byteOffset, fn.byteLength);
-  return { record: { ...record, fn: null }, files, bytes };
+  return { record: { ...record, fn: null }, versions, files, bytes };
 }
 
 /** The record of a stored unit, with its function. */
@@ -990,7 +1003,7 @@ export class UnitReuse {
       this.stats.readMs += performance.now() - started;
     }
     const stored = units?.get(name);
-    if (stored === undefined) return null;
+    if (stored === undefined || !this.compatible(stored)) return null;
     this.stats.candidates++;
     for (const other of stored.files) {
       const then = this.previous.get(other);
@@ -1022,9 +1035,25 @@ export class UnitReuse {
     return storedRecord(stored);
   }
 
+  private compatible(unit: StoredUnit): boolean {
+    const ids = unit.record.rules ?? [];
+    return (
+      Array.isArray(ids) &&
+      Array.isArray(unit.versions) &&
+      ids.length === unit.versions.length &&
+      ids.every((id, i) => !!unit.versions[i] && unit.versions[i] === this.store.rules?.[id])
+    );
+  }
+
   private journalCandidate(name: string): StoredRecord | null {
-    const index = this.journal!.index(name);
-    if (index === undefined) return null;
+    for (const index of this.journal!.candidates(name)) {
+      const match = this.readCandidate(index, name);
+      if (match !== null) return match;
+    }
+    return null;
+  }
+
+  private readCandidate(index: BatchIndex, name: string): StoredRecord | null {
     if (this.readIndex !== index) {
       const started = performance.now();
       this.readIndex = index;
@@ -1034,7 +1063,7 @@ export class UnitReuse {
       this.journalStats.batchesRead++;
     }
     const unit = this.readUnits?.get(name);
-    if (unit === undefined) return null;
+    if (unit === undefined || !this.compatible(unit)) return null;
     this.stats.candidates++;
     try {
       const candidate = storedRecord(unit);
@@ -1080,7 +1109,7 @@ export class UnitReuse {
     if (this.journal !== null) {
       this.noteUnfiled(name, applied);
       if (!applied && !this.readOnly && record !== null) {
-        this.pending.set(name, storedUnit(record, files, file));
+        this.pending.set(name, storedUnit(record, files, file, this.store));
         this.journalStats.peakPending = Math.max(this.journalStats.peakPending, this.pending.size);
       }
       return;
@@ -1094,7 +1123,7 @@ export class UnitReuse {
       let unit = applied ? this.decoded.get(file)?.get(name) : undefined;
       if (unit === undefined) {
         const started = performance.now();
-        unit = storedUnit(record, files, file);
+        unit = storedUnit(record, files, file, this.store);
         this.stats.storeMs += performance.now() - started;
         if (unit.bytes !== null) this.stats.binary++;
         else if (unit.record.fn !== null) this.stats.json++;
@@ -1282,7 +1311,7 @@ function encodeFileEntry(units: Map<string, StoredUnit>): Uint8Array {
   w.str(FILE_MAGIC);
   w.length(units.size);
   for (const unit of units.values()) {
-    w.str(JSON.stringify({ record: unit.record, files: unit.files }));
+    w.str(JSON.stringify({ record: unit.record, files: unit.files, versions: unit.versions }));
     if (unit.bytes === null) w.byte(0);
     else {
       w.byte(1);
@@ -1308,12 +1337,21 @@ function decodeFileEntry(
     const count = r.length();
     if (expected !== undefined && count !== expected.length) return null;
     for (let index = 0; index < count; index++) {
-      const unit = JSON.parse(r.str()) as { record: UnitRecord; files: string[] };
+      const unit = JSON.parse(r.str()) as {
+        record: UnitRecord;
+        files: string[];
+        versions: string[];
+      };
       const binary = r.byte();
       if (expected !== undefined && (unit.record.name !== expected[index] || binary > 1))
         return null;
       const fn = binary === 0 ? null : r.blob();
-      units.set(unit.record.name, { record: unit.record, files: unit.files, bytes: fn });
+      units.set(unit.record.name, {
+        record: unit.record,
+        files: unit.files,
+        versions: unit.versions,
+        bytes: fn,
+      });
     }
     return r.done() ? units : null;
   } catch {

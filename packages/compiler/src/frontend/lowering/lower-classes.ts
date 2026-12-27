@@ -8366,6 +8366,7 @@ export function lowerStaticSuperCall(
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
   memberName?: string,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerStaticSuperCall");
   const context = staticSuperContext(lowerer, access);
   if (!context) return null;
   const name = memberName ?? (ts.isPropertyAccessExpression(access) ? access.name.text : "");
@@ -8386,6 +8387,7 @@ export function lowerStaticSuperCall(
     type: target.ret,
     loc,
   };
+  // end unit rule lowerStaticSuperCall
 }
 
 /** A read of the static accessor `name` through the class `receiver`
@@ -9594,6 +9596,7 @@ export function lowerClassExpression(
   expr: ts.ClassLikeDeclaration,
   binding?: IrLocal,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerClassExpression");
   if (
     decoratorNodesOf(expr).length > 0 ||
     expr.members.nodes.some((m) => decoratorNodesOf(m).length > 0)
@@ -9636,6 +9639,7 @@ export function lowerClassExpression(
     };
   }
   return lowerClassValue(lowerer, expr, info, binding);
+  // end unit rule lowerClassExpression
 }
 
 function lowerClassValue(
@@ -10011,6 +10015,7 @@ export function lowerStaticMethodCall(
   call: ts.CallExpression,
   access: ts.PropertyAccessExpression,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerStaticMethodCall");
   if (access.questionDotToken) return null;
   if (access.expression.kind === ts.SyntaxKind.ThisKeyword) {
     const receiver = lowerer.resolveThis();
@@ -10089,6 +10094,7 @@ export function lowerStaticMethodCall(
   }
   if (!info) return null;
   return staticCallOn(lowerer, call, access, info, throughValue);
+  // end unit rule lowerStaticMethodCall
 }
 
 /** True when a class-VALUE receiver can only hold `info`'s own class
@@ -10722,9 +10728,11 @@ export function lowerClassValueProperty(
   // genuinely dynamic member. It CONSUMES the receiver (no evaluation
   // is discarded), so any receiver expression is fine here.
   if (member === "name") {
+    lowerer.unitEvents?.rules.add("lowerClassValueProperty.name");
     const recv = lowerer.lowerExpr(recvNode);
     if (recv.type.kind !== "classval") return null;
     return { kind: "libCall", fn: "class.name", args: [recv], type: STRING, loc };
+    // end unit rule lowerClassValueProperty.name
   }
   if (!info) return null;
   if (
@@ -11557,6 +11565,7 @@ export function lowerClassGenericMethodCall(
    * shortens (see genericCallInstance). */
   allowShorterDeclaration = false,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerClassGenericMethodCall");
   const name = access.name.text;
   let { declarer, info } = found;
   if (genericOverrideBelow(recvInfo, name)) {
@@ -11641,6 +11650,7 @@ export function lowerClassGenericMethodCall(
     return lowerer.maybeNarrow(result, call);
   }
   return result;
+  // end unit rule lowerClassGenericMethodCall
 }
 
 /** Wraps a derived-class expression in an upcast when the target base
@@ -13529,6 +13539,7 @@ export function lowerSuperMethodCall(
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
   member?: { name: string; node: ts.Node },
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerSuperMethodCall");
   const memberName =
     member?.name ?? (ts.isPropertyAccessExpression(access) ? access.name.text : "");
   const memberNode = member?.node ?? (ts.isPropertyAccessExpression(access) ? access.name : access);
@@ -13728,6 +13739,7 @@ export function lowerSuperMethodCall(
     loc,
   };
   return returnsThis ? { kind: "downcast", value: result, type: thisRef.type, loc } : result;
+  // end unit rule lowerSuperMethodCall
 }
 
 /** A static element key — a string literal, a numeric literal or a
@@ -13752,6 +13764,7 @@ export function lowerSuperComputedMethodCall(
   call: ts.CallExpression,
   access: ts.ElementAccessExpression,
 ): IrExpr {
+  lowerer.unitEvents?.rules.add("lowerSuperComputedMethodCall");
   const literal = literalElementName(access.argumentExpression);
   // A static member's `super` names the base CLASS, so a literal key takes
   // the static method lowering; a key computed at run time stays out (the
@@ -13838,6 +13851,7 @@ export function lowerSuperComputedMethodCall(
   return expectedType === null || expectedType.kind === "void"
     ? value
     : lowerer.coerceToExpected(value, expectedType);
+  // end unit rule lowerSuperComputedMethodCall
 }
 
 /** The `this` reference for super accessor reads/writes, with the shared

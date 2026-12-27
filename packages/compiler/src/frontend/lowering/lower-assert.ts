@@ -407,8 +407,10 @@ export function lowerAssertModuleCall(
   bi: { module: string; member: string },
   loc: SrcLoc,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerAssertModuleCall");
   if (bi.module !== "assert" && bi.module !== "assert/strict") return null;
   return withValueMessage(lowerer, expr, loc, () => lowerAssertMember(lowerer, expr, bi, loc));
+  // end unit rule lowerAssertModuleCall
 }
 
 function lowerAssertMember(
@@ -1082,6 +1084,7 @@ export function lowerAssertDirectCall(
   expr: ts.CallExpression,
   loc: SrcLoc,
 ): IrExpr | null {
+  lowerer.unitEvents?.rules.add("lowerAssertDirectCall");
   const callee = expr.expression;
   if (!ts.isIdentifier(callee)) return null;
   const module = lowerer.builtinNamespaceModuleOf(callee);
@@ -1097,6 +1100,7 @@ export function lowerAssertDirectCall(
     );
   }
   return withValueMessage(lowerer, expr, loc, () => lowerAssertOk(lowerer, expr, loc));
+  // end unit rule lowerAssertDirectCall
 }
 
 /** assert(value[, message]) / assert.ok(value[, message]): the truthiness
