@@ -157,7 +157,7 @@ function traceSet<K>(known: ReadonlyMap<string, K> | null): string {
 /** Whether two lowering results are the same pass's: `fe.lower` may hand its
  * result back wrapped in a copy (the declaration-boundary notes), and the
  * retry it decided must still apply to it. */
-function sameLowering(a: LowerResult, b: LowerResult): boolean {
+function sameLowering(a: RoundRetry["result"], b: LowerResult): boolean {
   return a === b || (a.diagnostics === b.diagnostics && a.runtimeFences === b.runtimeFences);
 }
 
@@ -214,7 +214,7 @@ function captureIslandInputs(fe: Frontend): {
  * fence retry its result implies: the three retry decisions a round makes
  * from one lowering result (D-R, "only decide once"). */
 interface RoundRetry {
-  result: LowerResult;
+  result: Pick<LowerResult, "diagnostics" | "runtimeFences">;
   islands: Map<string, IslandPackage> | null;
   modules: Map<string, IslandModule> | null;
   fences: Map<string, IslandPackage> | null;
@@ -597,7 +597,16 @@ function prepareRound(
     traceIslandRound(
       `round ${round} decide islands=${traceSet(islands)} modules=${traceSet(modules)} fences=${traceSet(fences)} nextRetryFences=${nextRetryFences}`,
     );
-    return { result, islands, modules, fences, nextRetryFences, fenceFallback };
+    // A failed pass still owns its full IR. Only the two arrays identify it.
+    const { diagnostics, runtimeFences } = result;
+    return {
+      result: { diagnostics, runtimeFences },
+      islands,
+      modules,
+      fences,
+      nextRetryFences,
+      fenceFallback,
+    };
   };
   // The frontend (and its tsgo server) is released as soon as lowering
   // ends — clang and the link never hold it open.

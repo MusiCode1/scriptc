@@ -2283,7 +2283,8 @@ function lowerToIrWithIslands(
   // the standing pass then still fails with pushed-down types, it takes the
   // whole-slot comparison as any failing program does.
   const classValuesCompared = new Set<ts.Node>();
-  const comparisonRounds = (general: boolean): void => {
+  const comparisonRounds = (general: boolean): "replay" | undefined => {
+    let first = true;
     let constructorsCompared = false;
     for (;;) {
       const partial = result.diagnostics.length > 0 && resultLowerer.hasPartialDegradedTypes();
@@ -2353,6 +2354,53 @@ function lowerToIrWithIslands(
       });
       for (const d of extraModuleCycleDiags) pass.pushDiag(d);
       for (const d of ffiValidation.diagnostics) pass.pushDiag(d);
+      // Only a terminal comparison can discard the initial stream pass.
+      // Keep its scores and rebuild its tables on a tie or loss.
+      const release =
+        general &&
+        first &&
+        whole &&
+        result.module === null &&
+        !resultLowerer.requiresHistoricalOrderRelower &&
+        !resultLowerer.wholeSlotDegradation &&
+        !resultLowerer.untypedConstructors &&
+        resultLowerer.dynamicClassValues.size === 0 &&
+        options.recordSink == null &&
+        options.coverage !== true &&
+        process.env["SCRIPTC_REPLAY_STREAM"] === "1";
+      first = false;
+      const snapshot = process.env["SCRIPTC_COMPARISON_LOG"];
+      if (snapshot) {
+        writeFileSync(
+          snapshot,
+          JSON.stringify({
+            whole,
+            untyped,
+            classValues,
+            release,
+            diagnostics: result.diagnostics,
+            fences: result.runtimeFences.length,
+          }) + "\n",
+          { flag: "a", mode: 0o600 },
+        );
+      }
+      if (release) {
+        resultLowerer = pass;
+        reachable = new Set();
+        result = {
+          ...releasedLowerResult(),
+          diagnostics: result.diagnostics,
+          runtimeFences: result.runtimeFences,
+        };
+        globalThis.gc?.();
+      }
+      timing("comparison-start", {
+        whole,
+        untyped,
+        classValues,
+        release,
+        errors: result.diagnostics.length,
+      });
       let emitted: ReturnType<Lowerer["emitReachable"]>;
       try {
         emitted = pass.emitReachable(options.libRoots);
@@ -2392,6 +2440,7 @@ function lowerToIrWithIslands(
             : {}),
         },
       );
+      if (release && !fewer) return "replay";
       if (whole) return;
     }
   };
@@ -2404,14 +2453,14 @@ function lowerToIrWithIslands(
   // decision under the general representation: only a program that moves an
   // untyped value into a stream slot lowers again with them.
   let dynNodeStreams = pushDownRequest !== null && pushDownRequest.dyn;
-  const streamPass = (dyn: boolean): Lowerer => {
+  const streamPass = (dyn: boolean, replay = false): Lowerer => {
     // The stream pass always replaces the pass the comparison kept, and the
     // whole-slot flag and class values are the only things it reads from
     // that pass. Taking them first lets this frame reset the reachable set
     // and the result before the new pass emits, so the replaced pass's IR is
     // not live across the emit.
-    const wholeSlotDegradation = resultLowerer.wholeSlotDegradation;
-    const dynamicClassValues = dynamicClassValuesOf(resultLowerer);
+    const wholeSlotDegradation = !replay && resultLowerer.wholeSlotDegradation;
+    const dynamicClassValues = replay ? {} : dynamicClassValuesOf(resultLowerer);
     const general = new Lowerer(program, entry, moduleOrder, {
       facts,
       shards: shardCount,
@@ -2458,6 +2507,7 @@ function lowerToIrWithIslands(
     resultLowerer = general;
     reachable = new Set();
     result = releasedLowerResult();
+    if (replay) globalThis.gc?.();
     const phase = dyn ? "dyn-streams-relower" : "general-streams-relower";
     try {
       const generalEmitted = general.emitReachable(options.libRoots);
@@ -2589,7 +2639,18 @@ function lowerToIrWithIslands(
   // here, against the pass whose result stands: the stream pass replaces
   // the earlier result outright, so the comparison is only worth paying for
   // on the pass it would judge.
-  if (generalNodeStreams) comparisonRounds(true);
+  if (generalNodeStreams && comparisonRounds(true) === "replay") {
+    const expected = result;
+    streamPass(dynNodeStreams, true);
+    if (options.stopAfterPushDown !== undefined)
+      markModuleInitFences(resultLowerer, result.runtimeFences);
+    if (
+      result.module !== null ||
+      JSON.stringify(result.diagnostics) !== JSON.stringify(expected.diagnostics) ||
+      JSON.stringify(result.runtimeFences) !== JSON.stringify(expected.runtimeFences)
+    )
+      throw new InternalCompilerError("stream replay changed diagnostics or fences");
+  }
   // LIBRARY mode: the profile's export names resolved to the units that
   // supply them — the entry's own unit for a direct export, the declaring
   // module's tagged unit for a re-exported one. The export-map resolution

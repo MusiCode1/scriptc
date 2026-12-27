@@ -13,6 +13,9 @@ export interface TimingClock {
 export interface TimingProcessMetrics {
   rss_mb: number;
   cpu_ms: number;
+  current_rss_mb?: number;
+  heap_used_mb?: number;
+  external_mb?: number;
 }
 
 /** The largest resident set size the process has had, in bytes. The OS keeps
@@ -43,8 +46,12 @@ function readPeakRssBytes(): number {
  * frontend process reports its own values, as the phases it timed ran there. */
 export function timingProcessMetrics(): TimingProcessMetrics {
   const cpu = process.cpuUsage();
+  const memory = process.memoryUsage();
   return {
     rss_mb: Math.round(readPeakRssBytes() / (1024 * 1024)),
+    current_rss_mb: Math.round(memory.rss / 1048576),
+    heap_used_mb: Math.round(memory.heapUsed / 1048576),
+    external_mb: Math.round(memory.external / 1048576),
     cpu_ms: Math.round((cpu.user + cpu.system) / 1000),
   };
 }

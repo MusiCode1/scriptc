@@ -79,7 +79,17 @@ test("the disabled path writes nothing and reads nothing", () => {
 
 test("process metrics are integers in MiB and milliseconds", () => {
   const metrics = timingProcessMetrics();
-  expect(Object.keys(metrics).sort()).toEqual(["cpu_ms", "rss_mb"]);
+  expect(Object.keys(metrics).sort()).toEqual([
+    "cpu_ms",
+    "current_rss_mb",
+    "external_mb",
+    "heap_used_mb",
+    "rss_mb",
+  ]);
+  for (const value of [metrics.current_rss_mb, metrics.heap_used_mb, metrics.external_mb]) {
+    expect(Number.isInteger(value)).toBe(true);
+    expect(value).toBeGreaterThanOrEqual(0);
+  }
   expect(Number.isInteger(metrics.rss_mb)).toBe(true);
   expect(metrics.rss_mb).toBeGreaterThan(0);
   expect(Number.isInteger(metrics.cpu_ms)).toBe(true);

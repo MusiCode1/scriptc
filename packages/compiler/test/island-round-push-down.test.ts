@@ -249,6 +249,18 @@ test("a failing stream program decides once, from its stream pass, and lowers wi
     ]);
     expect(declined.diagnostics).toEqual(plain.diagnostics);
     expect(declined.fences).toEqual(plain.fences);
+    const previous = process.env["SCRIPTC_REPLAY_STREAM"];
+    try {
+      process.env["SCRIPTC_REPLAY_STREAM"] = "1";
+      const replay = lower({ stopAfterPushDown: () => false });
+      expect(replay.diagnostics).toEqual(plain.diagnostics);
+      expect(replay.fences).toEqual(plain.fences);
+      expect(replay.module).toEqual(plain.module);
+      expect(replay.passes.filter((p) => p === "general-streams-relower")).toHaveLength(2);
+    } finally {
+      if (previous === undefined) delete process.env["SCRIPTC_REPLAY_STREAM"];
+      else process.env["SCRIPTC_REPLAY_STREAM"] = previous;
+    }
     expect(declined.module).toEqual(plain.module);
   });
 }, 300_000);
