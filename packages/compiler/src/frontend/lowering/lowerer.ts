@@ -1768,6 +1768,20 @@ class StreamFlagsAbort {}
  * after its request which the general stream pass did not meet. */
 const CHECK_STREAM_MODE = process.env["SCRIPTC_CHECK_STREAM_MODE"] === "1";
 
+/** SCRIPTC_STREAM_MODE=general|dyn names the stream mode a previous build of
+ * the same program ended in (the `general-streams-relower` or
+ * `dyn-streams-relower` phase SCRIPTC_TIMING prints). The lowering starts in
+ * that mode instead of running the passes that only ask for it. The caller
+ * vouches for the value: a program that would not have asked for the mode
+ * lowers in it all the same. Null leaves the choice to the passes. */
+function knownStreamMode(): { dyn: boolean } | null {
+  const raw = process.env["SCRIPTC_STREAM_MODE"];
+  if (raw === undefined || raw === "") return null;
+  if (raw !== "general" && raw !== "dyn")
+    throw new Error(`SCRIPTC_STREAM_MODE must be "general" or "dyn", not "${raw}"`);
+  return { dyn: raw === "dyn" };
+}
+
 /** The class values a pass after `pass` holds as it did
  * (LowererMode.dynamicClassValues). */
 function dynamicClassValuesOf(pass: Lowerer): { dynamicClassValues?: ReadonlySet<ts.Node> } {
@@ -2112,6 +2126,10 @@ function lowerToIrWithIslands(
     options.abortOnStreamFlags !== false &&
     (options.unitStore ?? null) === null &&
     options.coverage !== true;
+  // The mode the build already knows (SCRIPTC_STREAM_MODE) replaces the
+  // passes that only ask for it, under the conditions that let those passes
+  // end where they ask.
+  const presetStreamMode = abortReplacedPasses ? knownStreamMode() : null;
   // The push-down pass is released through `pushDownEmit` once a relower
   // replaces it: a Lowerer's mapper, unit and symbol tables are the round's
   // largest allocation next to the IR it emits, and the interpreter keeps a
@@ -2212,6 +2230,7 @@ function lowerToIrWithIslands(
   let reachable: Set<string>;
   let result: LowerResult;
   try {
+    if (presetStreamMode !== null) throw new StreamFlagsAbort();
     const emitted = pushDownEmit.emitReachable(options.libRoots, options.unitStore ?? null);
     reachable = emitted.reachable;
     result = emitted.result;
@@ -2235,7 +2254,9 @@ function lowerToIrWithIslands(
   let resultLowerer: Lowerer = pushDownEmit;
   timing("reachable-emit", {
     reachable: reachable.size,
-    ...(pushDownAborted ? { aborted: "stream-flags" } : {}),
+    ...(pushDownAborted
+      ? { aborted: presetStreamMode !== null ? "stream-mode-known" : "stream-flags" }
+      : {}),
     // The program holds a primitive constructor in its typed form
     // (held-constructors.ts): what makes its refusals count for the
     // comparison round below.
@@ -2248,7 +2269,7 @@ function lowerToIrWithIslands(
   // The stream pass below replaces this pass's result outright, so the
   // whole-slot comparison runs after it for those programs (it would
   // otherwise pay for a result the stream pass throws away).
-  const pushDownRequest = pushDownEmit.requestedStreamMode();
+  const pushDownRequest = presetStreamMode ?? pushDownEmit.requestedStreamMode();
   const generalNodeStreams = pushDownRequest !== null;
   // SCRIPTC_CHECK_STREAM_MODE reads this off the push-down pass, which that
   // mode lowers to its end; the pass itself may be released by then.

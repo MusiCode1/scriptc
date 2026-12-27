@@ -303,3 +303,52 @@ test("a unit store keeps the full push-down pass, which records its units", () =
   const stored = lower(compiling, true, { unitStore: memoryStore() });
   expect(pushDown(stored)?.aborted).toBeUndefined();
 });
+
+/** Lowers one source file with SCRIPTC_STREAM_MODE set. */
+function lowerInMode(file: string, mode: string, extra: LowerOptions = {}): Lowering {
+  const load = loadProgram(join(directory, file));
+  const previous = process.env["SCRIPTC_STREAM_MODE"];
+  process.env["SCRIPTC_STREAM_MODE"] = mode;
+  try {
+    return lower(load, true, extra);
+  } finally {
+    if (previous === undefined) delete process.env["SCRIPTC_STREAM_MODE"];
+    else process.env["SCRIPTC_STREAM_MODE"] = previous;
+    load.dispose();
+  }
+}
+
+/** `outcome` without the pass order, which a known mode shortens. */
+function decision(lowering: Lowering): unknown {
+  return outcome({ result: lowering.result, phases: [] });
+}
+
+test.each([
+  ["stream.cjs", "dyn", "dyn-streams-relower"],
+  ["stream-refused.cjs", "dyn", "dyn-streams-relower"],
+  ["general-only.ts", "general", "general-streams-relower"],
+  ["general-then-dyn.ts", "dyn", "dyn-streams-relower"],
+  ["general-before-untyped.ts", "dyn", "dyn-streams-relower"],
+])("a known stream mode lowers %s once, with the same result", (file, mode, phase) => {
+  const { aborted } = bothPipelines(file);
+  const known = lowerInMode(file, mode);
+  expect(passes(known)).toEqual(["reachable-emit (aborted)", phase]);
+  expect(pushDown(known)?.aborted).toBe("stream-mode-known");
+  expect(decision(known)).toEqual(decision(aborted));
+});
+
+test("a known general mode still finds that the program needs checked-dynamic slots", () => {
+  const { aborted } = bothPipelines("general-then-dyn.ts");
+  const known = lowerInMode("general-then-dyn.ts", "general");
+  expect(passes(known)).toEqual(passes(aborted));
+  expect(decision(known)).toEqual(decision(aborted));
+});
+
+test("a unit store ignores the known stream mode", () => {
+  const stored = lowerInMode("stream.cjs", "dyn", { unitStore: memoryStore() });
+  expect(pushDown(stored)?.aborted).toBeUndefined();
+});
+
+test("an unknown stream mode is refused", () => {
+  expect(() => lowerInMode("stream.cjs", "dynamic")).toThrow(/SCRIPTC_STREAM_MODE must be/);
+});
