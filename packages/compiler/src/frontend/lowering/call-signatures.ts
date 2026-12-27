@@ -833,6 +833,33 @@ export function restTupleShapes(
   return elems ? elems.map((type) => ({ type, mode: "required", restTuple: true })) : null;
 }
 
+// A package's .d.ts can declare a generic function whose JS implementation
+// has no type parameters. In the implementation graph, Parameters<typeof f<T>>
+// then collapses to never. The argument still reaches a real JS parameter.
+function erasedJsParameter(lowerer: Lowerer, type: ts.TypeNode): boolean {
+  if (!ts.isIndexedAccessTypeNode(type)) return false;
+  const { objectType, indexType } = type;
+  if (
+    !ts.isTypeReferenceNode(objectType) ||
+    !ts.isLiteralTypeNode(indexType) ||
+    !ts.isNumericLiteral(indexType.literal)
+  )
+    return false;
+  const query = objectType.typeArguments?.nodes[0];
+  if (!query || !ts.isTypeQueryNode(query) || !query.typeArguments?.nodes.length) return false;
+  const utility = lowerer.checker.getSymbolAtLocation(objectType.typeName);
+  if (!utility || ts.symbolName(utility) !== "Parameters" || !lowerer.isStdlibSymbol(utility))
+    return false;
+  const calls = lowerer.checker.getCallSignatures(lowerer.typeOf(query.exprName));
+  const signature = calls.length === 1 ? calls[0] : undefined;
+  return (
+    !!signature?.declaration &&
+    isJsSourceFile(ts.getSourceFileOfNode(signature.declaration)) &&
+    signature.getTypeParameters().length === 0 &&
+    signature.getParameters().length > Number(indexType.literal.text)
+  );
+}
+
 /** ParamShapes for a whole parameter list. */
 export function paramShapes(
   lowerer: Lowerer,
@@ -858,6 +885,15 @@ export function paramShapes(
     const tsType = symbol
       ? lowerer.checker.getTypeOfSymbol(symbol)
       : lowerer.typeOf(declParam.name);
+    if (
+      (tsType.flags & ts.TypeFlags.Never) !== 0 &&
+      declParam.type &&
+      !declParam.dotDotDotToken &&
+      !declParam.initializer &&
+      !declParam.questionToken &&
+      erasedJsParameter(lowerer, declParam.type)
+    )
+      return { type: DYN, mode: "required" };
     // An any[]/unknown[] parameter of a package instance maps as the
     // checked-dynamic array, the JavaScript fallback's unknown[]: the value
     // is whatever the caller passes, and its length/index still lower. A

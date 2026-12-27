@@ -2501,6 +2501,39 @@ module.exports = { AuthEmitter };
     ]);
   }, 120_000);
 
+  test("Parameters of a generic declaration still pass arguments to its plain JS implementation", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "scriptc-parameter-"));
+    try {
+      const pkg = join(dir, "node_modules", "markers");
+      mkdirSync(pkg, { recursive: true });
+      writeFileSync(join(dir, "package.json"), '{"type":"module"}');
+      writeFileSync(
+        join(pkg, "package.json"),
+        '{"name":"markers","type":"module","main":"index.js","types":"index.d.ts"}',
+      );
+      writeFileSync(
+        join(pkg, "index.d.ts"),
+        "export declare function mark<T extends string>(tag: T): (s: string) => string;",
+      );
+      writeFileSync(
+        join(pkg, "index.js"),
+        'export function mark(tag) { return s => tag + ":" + s; }',
+      );
+      const entry = join(dir, "main.ts");
+      writeFileSync(
+        entry,
+        [
+          'import * as Marker from "markers";',
+          "const tag = <T extends string>(value: Parameters<typeof Marker.mark<T>>[0]) => Marker.mark<T>(value);",
+          'console.log(tag("one")("x"), tag("two")("y"));',
+        ].join("\n"),
+      );
+      await expectNodeParity(entry, ["markers"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   test("published type-only declarations coexist with a static runtime bundle", async () => {
     const entry = join(fixturesRoot, "npm/cases/2469-bundle-offender/main.ts");
     const { coverage } = analyze(entry, { npmStatic: ["gtghost"] });
