@@ -9125,10 +9125,9 @@ function mapCallSignature(sig: ts.Signature, ctx: TypeMapperCtx): IrType | null 
     // `map`'s `thisArg?: any`), which the zero-cost gate forbids. Only
     // function declarations, spelled function types, method and call
     // signatures of interfaces and type literals (`execute(params: any):
-    // Promise<R>`), ambient class methods, and lambda parameters whose
-    // default is the only source of their type (`(n = lookup() ?? 5) =>
-    // ...` with an `any` lookup): other lambdas and methods in object
-    // literals keep their existing checked-dynamic story.
+    // Promise<R>`), ambient class methods, and lambdas with an erased
+    // generic signature or a parameter inferred from an `any` default.
+    // The erased lambda body already takes its `any` arguments as dyn.
     if (
       !pt &&
       !rest &&
@@ -9145,8 +9144,8 @@ function mapCallSignature(sig: ts.Signature, ctx: TypeMapperCtx): IrType | null 
         ts.isCallSignatureDeclaration(decl.parent) ||
         (ts.isMethodDeclaration(decl.parent) && ts.getSourceFileOfNode(decl).isDeclarationFile) ||
         ((ts.isArrowFunction(decl.parent) || ts.isFunctionExpression(decl.parent)) &&
-          decl.initializer !== undefined &&
-          decl.type === undefined &&
+          (ctx.erasingSignature === sig ||
+            (decl.initializer !== undefined && decl.type === undefined)) &&
           !isJsSourceFile(ts.getSourceFileOfNode(decl)))) &&
       (checker.getTypeOfSymbol(p).flags & ts.TypeFlags.Any) !== 0
     )
