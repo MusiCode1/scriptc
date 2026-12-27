@@ -4199,7 +4199,8 @@ export function lowerDestructuringDecl(
         ts.isObjectBindingPattern(decl.name) &&
         !isJsSourceFile(ts.getSourceFileOfNode(decl)) &&
         lowerer.anyOrigin(decl.initializer))) &&
-    !firstReadsWithDefault(decl.name as ts.ObjectBindingPattern)
+    !firstReadsWithDefault(decl.name as ts.ObjectBindingPattern) &&
+    !hasObjectFallback(decl.initializer)
   ) {
     const spelling = sourceSpelling;
     if (spelling === null) {
@@ -14432,6 +14433,14 @@ function destrSpellingOf(rhs: ts.Expression): string | null {
   if (e.kind === ts.SyntaxKind.ThisKeyword) return "this";
   // V8 prints an awaited or yielded operand as "(intermediate value)".
   if (ts.isAwaitExpression(e) || ts.isYieldExpression(e)) return "(intermediate value)";
+  // V8 prints placeholders for the test and both branches, flattening
+  // unparenthesized conditionals on the right into the same chain.
+  if (ts.isConditionalExpression(e)) {
+    let count = 3;
+    for (let next = e.whenFalse; ts.isConditionalExpression(next); next = next.whenFalse)
+      count += 2;
+    return "(intermediate value)".repeat(count);
+  }
   if (ts.isPropertyAccessExpression(e) && !e.questionDotToken) {
     const base = destrSpellingOf(e.expression);
     return base === null ? null : `${base}.${e.name.text}`;
@@ -14464,6 +14473,16 @@ function destrSpellingOf(rhs: ts.Expression): string | null {
     return intermediateValueCallee(e.expression) ? "(intermediate value)(...)" : null;
   }
   return null;
+}
+
+// Both outcomes of `value ?? { ... }` allow destructuring, even when
+// V8 cannot spell the left operand in a TypeError.
+function hasObjectFallback(rhs: ts.Expression): boolean {
+  const e = withoutParenthesesTypeWrappers(rhs);
+  if (!ts.isBinaryExpression(e) || e.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken)
+    return false;
+  const fallback = withoutParenthesesTypeWrappers(e.right);
+  return ts.isObjectLiteralExpression(fallback) || ts.isArrayLiteralExpression(fallback);
 }
 
 /** True for a callee V8's CallPrinter renders as the intermediate-value
@@ -14637,7 +14656,12 @@ function destructuringAssignInto(
       ts.isBinaryExpression(rhsInner) &&
       rhsInner.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
       (ts.isObjectLiteralExpression(rhsInner.left) || ts.isArrayLiteralExpression(rhsInner.left));
-    if (!checkedByInner && rhs !== null && !firstAssignReadsWithDefault(target)) {
+    if (
+      !checkedByInner &&
+      rhs !== null &&
+      !firstAssignReadsWithDefault(target) &&
+      !hasObjectFallback(rhs)
+    ) {
       const spelling =
         destrSpellingOf(rhs) ??
         (unitSource === "nullT" && isNullLiteralSource(rhs) ? "null" : null);
