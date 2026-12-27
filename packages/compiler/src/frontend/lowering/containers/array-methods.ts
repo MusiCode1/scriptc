@@ -457,8 +457,7 @@ function orderedSeparatorJoin(
  * checked-dynamic value, checked where it is used, as these lists answered
  * before they stayed native. Undefined when the callback is one the native
  * loop calls, which keeps the native list, and when the view has no
- * dispatch for the method (flatMap, findLastIndex, reduce, reduceRight and
- * toSorted in TypeScript sources): the native lowering then serves the
+ * dispatch for the method: the native lowering then serves the
  * callback (a flatMap whose callback returns checked-dynamic values boxes
  * it) or refuses it by name (requireFixedArityCallback). */
 function lowerRestCallbackOverProbedList(

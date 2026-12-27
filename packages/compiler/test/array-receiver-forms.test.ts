@@ -102,11 +102,13 @@ test("a union of array types runs some, every and findIndex on the arm it holds"
     expect(families.has(family), family).toBe(true);
 });
 
-test("an array held as a checked-dynamic value dispatches its reductions at run time", async () => {
+test("an array held as a checked-dynamic value dispatches its methods at run time", async () => {
   const families = await familiesOf(`
     console.log(
       held.reduce((a: number, b: number) => a + b, 0),
       held.reduceRight((a: number, b: number) => a + b),
+      held.toSorted((a: number, b: number) => a - b),
+      held.toReversed(),
       held.flat(),
       held.flatMap((n: number) => [n]),
       held.findLast((n: number) => n > 1),
@@ -114,7 +116,15 @@ test("an array held as a checked-dynamic value dispatches its reductions at run 
     );
   `);
   // (flatMap on such an array has its own lowering, which was there before.)
-  for (const method of ["findLast", "findLastIndex", "flat", "reduce", "reduceRight"])
+  for (const method of [
+    "findLast",
+    "findLastIndex",
+    "flat",
+    "reduce",
+    "reduceRight",
+    "toSorted",
+    "toReversed",
+  ])
     expect(families.has(`dyn:${method}`), method).toBe(true);
 });
 

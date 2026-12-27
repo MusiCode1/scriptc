@@ -7357,6 +7357,8 @@ const DYN_DISPATCH_METHODS = new Set([
   "concat",
   "reverse",
   "sort",
+  "toReversed",
+  "toSorted",
   "forEach",
   "map",
   "filter",

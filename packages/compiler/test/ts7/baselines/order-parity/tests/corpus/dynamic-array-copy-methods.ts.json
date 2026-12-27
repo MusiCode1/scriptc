@@ -1,0 +1,6 @@
+{
+ "order": [
+  "<repo>/tests/corpus/dynamic-array-copy-methods.ts"
+ ],
+ "diags": []
+}
