@@ -20,6 +20,7 @@ import { afterEach, expect, test } from "vitest";
 import {
   compilerImplementationDependenciesStillMatch,
   compilerImplementationIdentity,
+  unitImplementationDigest,
 } from "./compiler-self-identity.js";
 
 const scratch: string[] = [];
@@ -387,4 +388,29 @@ test("the lowered-build identity ignores host-specific installed packages", asyn
   expect((await compilerImplementationIdentity(false, linux)).digest).not.toBe(
     (await compilerImplementationIdentity(false, darwin)).digest,
   );
+});
+
+test("unit identity keeps lowering inputs but ignores release and LLVM output changes", async () => {
+  const root = await fixture();
+  const backend = join(root, "dist", "backend", "llvm");
+  await mkdir(backend, { recursive: true });
+  const manifest = join(root, "package.json");
+  const frontend = join(root, "dist", "lowerer.js");
+  await writeFile(manifest, JSON.stringify({ version: "1.0", main: "index.js" }));
+  await writeFile(frontend, "before");
+  const identity = async () => {
+    const { digest, dependencies } = await compilerImplementationIdentity(true, root);
+    return { full: digest, units: await unitImplementationDigest(dependencies, root) };
+  };
+  const initial = await identity();
+  await writeFile(manifest, JSON.stringify({ version: "1.1", main: "index.js" }));
+  await writeFile(join(backend, "emitter.js"), "new backend");
+  const release = await identity();
+  expect(release.full).not.toBe(initial.full);
+  expect(release.units).toBe(initial.units);
+  await writeFile(frontend, "after");
+  expect((await identity()).units).not.toBe(initial.units);
+  await writeFile(frontend, "before");
+  await writeFile(manifest, JSON.stringify({ version: "1.1", main: "other.js" }));
+  expect((await identity()).units).not.toBe(initial.units);
 });

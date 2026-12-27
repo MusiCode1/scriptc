@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { lstat, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export interface CompilerImplementationDependency {
@@ -152,6 +152,39 @@ async function writeInstallDigest(
   } catch {
     // See above.
   }
+}
+
+/** Unit records precede LLVM emission. Keep unknown files and every frontend,
+ * checker, IR and journal input in the key. Bump this scope when changing
+ * which files are safe to omit. Executable caches still use the full digest. */
+export async function unitImplementationDigest(
+  dependencies: readonly CompilerImplementationDependency[],
+  root = compilerImplementationRoot(),
+): Promise<string> {
+  const hash = createHash("sha256").update("scriptc-lowering-units-v1\0");
+  for (const entry of dependencies) {
+    if (entry.kind !== "file") continue;
+    const name = relative(root, entry.path).split(sep).join("/");
+    if (
+      /^(src|dist)\/backend\/llvm\//.test(name) ||
+      /^(src|dist)\/.*\.test\.[jt]s$/.test(name) ||
+      /^dist\/.*\.js\.map$/.test(name) ||
+      name.startsWith("test/") ||
+      name === "README.md" ||
+      name === "LICENSE"
+    )
+      continue;
+    let content = entry.content;
+    if (name === "package.json") {
+      const bytes = await readFile(entry.path);
+      if (fileContent(bytes) !== content) throw new Error("compiler package changed during scan");
+      const manifest = JSON.parse(bytes.toString("utf8"));
+      delete manifest.version;
+      content = fileContent(Buffer.from(JSON.stringify(manifest)));
+    }
+    hash.update(name).update("\0").update(content).update("\0");
+  }
+  return hash.digest("hex");
 }
 
 /** Content identity plus a cheap replay proof for the compiler package that

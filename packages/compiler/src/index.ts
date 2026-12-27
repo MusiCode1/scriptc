@@ -40,7 +40,7 @@ import { analyzeWithFrontend } from "./frontend/analysis.js";
 import { checkerCacheIdentity, checkerContentIdentity } from "./frontend/ts7/checker-backend.js";
 import { setLibDiagnosticsStore } from "./frontend/ts7/lib-diagnostics.js";
 import { analyzeWithVerdictCache, fileVerdictStore } from "./coverage/verdict-cache.js";
-import { coverageCompilerIdentity } from "./coverage/verdict-startup.js";
+import { coverageCompilerIdentity, unitCompilerIdentity } from "./coverage/verdict-startup.js";
 import {
   directoryUnitStore,
   unitReuseEnabled,
@@ -1288,12 +1288,14 @@ async function nodeUnitStore(
   const root = await prepareBuildCacheRoot(buildCacheRoot());
   if (root === null) return null;
   const directory = join(root, "units-v1");
-  const implementation = await coverageCompilerIdentity(directory);
+  const implementation = await unitCompilerIdentity(directory);
   if (implementation === null) return null;
   const key = createHash("sha256")
     .update(
       JSON.stringify({
         schema: 1,
+        streamMode: process.env["SCRIPTC_STREAM_MODE"] ?? "",
+        ...checkerField(),
         entry: resolve(entryPath),
         options: loweringOptions(opts),
         ffi,

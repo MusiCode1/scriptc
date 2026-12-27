@@ -10,6 +10,7 @@ import {
   compilerImplementationDependenciesStillMatch,
   compilerImplementationIdentity,
   compilerImplementationRoot,
+  unitImplementationDigest,
   type CompilerImplementationDependency,
 } from "../library/compiler-self-identity.js";
 import { replayVerdict, fileVerdictStore } from "./verdict-cache.js";
@@ -30,14 +31,28 @@ export async function coverageCompilerIdentity(
   directory: string,
   hashIfStale = true,
 ): Promise<{ digest: string } | null> {
+  return cachedCompilerIdentity(directory, hashIfStale, "full");
+}
+
+export function unitCompilerIdentity(directory: string): Promise<{ digest: string } | null> {
+  return cachedCompilerIdentity(directory, true, "units-v1");
+}
+
+async function cachedCompilerIdentity(
+  directory: string,
+  hashIfStale: boolean,
+  scope: "full" | "units-v1",
+): Promise<{ digest: string } | null> {
   const proofPath = join(directory, "compiler-identity.json");
   try {
     const proof = JSON.parse(await readFile(proofPath, "utf8")) as {
+      scope?: string;
       root: string;
       digest: string;
       dependencies: CompilerImplementationDependency[];
     };
     if (
+      (proof.scope ?? "full") === scope &&
       proof.root === compilerImplementationRoot() &&
       /^[0-9a-f]{64}$/.test(proof.digest) &&
       (await compilerImplementationDependenciesStillMatch(proof.dependencies))
@@ -48,6 +63,11 @@ export async function coverageCompilerIdentity(
   }
   if (!hashIfStale) return null;
   const identity = await compilerImplementationIdentity(true);
+  const digest =
+    scope === "full"
+      ? identity.digest
+      : await unitImplementationDigest(identity.dependencies).catch(() => null);
+  if (digest === null) return null;
   try {
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const stage = `${proofPath}.${process.pid}.tmp`;
@@ -55,7 +75,8 @@ export async function coverageCompilerIdentity(
       stage,
       JSON.stringify({
         root: compilerImplementationRoot(),
-        digest: identity.digest,
+        scope,
+        digest,
         dependencies: identity.dependencies,
       }),
     );
@@ -63,7 +84,7 @@ export async function coverageCompilerIdentity(
   } catch {
     // The proof is an optimization; the digest stands without it.
   }
-  return { digest: identity.digest };
+  return { digest };
 }
 
 /** An exact verdict-cache hit for `scriptc coverage`, or null (the caller
