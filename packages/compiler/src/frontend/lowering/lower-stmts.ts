@@ -307,6 +307,7 @@ import {
   bindingGenericFnAliasInfoOf,
   bindingGenericFnInfoOf,
   bindingGenericFnNodeOf,
+  needsLocalGenericClosure,
   genericAliasPresenceStore,
   genericBindingPresenceStore,
   genericBindingStoredValue,
@@ -8409,17 +8410,11 @@ export function lowerVarDecl(
     return null;
   }
 
-  // `const f = <T>(x: T) => x` — a generic function value binding: the
-  // initializer monomorphizes per call-site-resolved signature exactly
-  // like a generic function declaration (bindingGenericFnInfoOf —
-  // file-scope declarations registered at collection, block-scoped ones
-  // here, before any use in source order can lower), the binding has no
-  // runtime value, and the statement emits nothing. Non-qualifying
-  // shapes (reassigned bindings, declarations inside functions) fence
-  // by name inside; a collection-time report dedupes.
+  // A local generic function used as a value falls through to ordinary
+  // closure storage. A specialized binding needs no runtime slot.
   {
     const gfnNode = bindingGenericFnNodeOf(decl) ?? bindingContextualGenericFnNodeOf(lowerer, decl);
-    if (gfnNode) {
+    if (gfnNode && !needsLocalGenericClosure(lowerer, decl, gfnNode)) {
       const info = bindingGenericFnInfoOf(lowerer, decl, gfnNode);
       // A nested function that lowered before this declaration read the
       // binding as an ordinary TDZ box (predeclareForwardCapture); the

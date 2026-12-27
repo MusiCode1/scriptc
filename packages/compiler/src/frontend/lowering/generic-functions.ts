@@ -4039,7 +4039,10 @@ function readAsValue(
       if (n === decl.name || n === own || (n.text !== name && n.text !== own?.text)) return;
       const parent = n.parent;
       if (parent !== undefined && ts.isCallExpression(parent) && parent.expression === n) return;
-      const s = lowerer.checker.getSymbolAtLocation(n);
+      const s =
+        parent && ts.isShorthandPropertyAssignment(parent) && parent.name === n
+          ? lowerer.checker.getShorthandAssignmentValueSymbol(parent)
+          : lowerer.checker.getSymbolAtLocation(n);
       if (s !== undefined && (s === sym || s === ownSym)) read = true;
       return;
     }
@@ -4457,6 +4460,25 @@ export function bindingGenericFnNodeOf(
     return init;
   }
   return null;
+}
+
+/** A local callback needs a new closure and its own captures on each
+ * evaluation. Direct calls can still use the shared specializations. */
+export function needsLocalGenericClosure(
+  lowerer: Lowerer,
+  decl: ts.VariableDeclaration,
+  fn: ts.FunctionExpression | ts.ArrowFunction,
+): boolean {
+  if (
+    decl.type !== undefined ||
+    decl.initializer !== fn ||
+    fn.asteriskToken !== undefined ||
+    (ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const) === 0 ||
+    !runsMoreThanOnce(decl)
+  )
+    return false;
+  const symbol = lowerer.checker.getSymbolAtLocation(decl.name);
+  return symbol !== undefined && readAsValue(lowerer, symbol, decl, fn);
 }
 
 /** The CONTEXTUAL twin of bindingGenericFnNodeOf: `const g: Mapper = (x)
