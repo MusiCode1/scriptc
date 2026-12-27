@@ -1,0 +1,142 @@
+name: T3 server run
+
+on:
+  push:
+    branches: [perf/t3-github-run]
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: 26.14.0
+  SCRIPTC_STREAM_MODE: dyn
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: bash experiments/t3-server-run/setup-compiler.sh
+      - name: Build and compare with Node
+        run: |
+          export OUT=$RUNNER_TEMP/out
+          cp -r experiments/t3-server-run/smoke "$RUNNER_TEMP/smoke"
+          (cd "$RUNNER_TEMP/smoke" && npm i --no-audit --no-fund)
+          LIMIT=15m bash experiments/t3-server-run/build.sh "$RUNNER_TEMP/smoke" main.ts smoke --node-island=effect
+          "$OUT/bin/smoke" | tee native.txt
+          node "$RUNNER_TEMP/smoke/main.ts" >node.txt
+          diff node.txt native.txt
+          bash experiments/t3-server-run/build.sh "$RUNNER_TEMP/smoke" main.ts again --node-island=effect --from-lowered "$OUT/smoke.sclp" || echo "from-lowered check failed"
+          ls -la "$OUT" "$OUT/prof"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-logs
+          path: ${{ runner.temp }}/out/logs
+
+  tree:
+    if: ${{ !contains(github.event.head_commit.message, '[full-run]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Free disk and add swap
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo swapoff -a
+          sudo fallocate -l 28G /swap-t3 && sudo chmod 600 /swap-t3
+          sudo mkswap /swap-t3 >/dev/null && sudo swapon /swap-t3
+          free -m; df -h / /mnt; nproc; lscpu | grep 'Model name'
+      - name: Prepare compiler and T3 tree
+        run: |
+          bash experiments/t3-server-run/setup-compiler.sh >"$RUNNER_TEMP/compiler.log" 2>&1 &
+          compiler=$!
+          mkdir "$RUNNER_TEMP/t3" && cd "$RUNNER_TEMP/t3"
+          git init -q && git remote add origin https://github.com/MusiCode1/t3code
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git fetch -q --depth 1 --filter=blob:none origin 73d11e099ea469a4b041d52295228441670bc6a2
+          git checkout -q FETCH_HEAD
+          git apply "$GITHUB_WORKSPACE/experiments/t3-server-run/t3.patch"
+          npm i -g --prefix "$RUNNER_TEMP/pnpm12" pnpm@12.26.0 >/dev/null
+          "$RUNNER_TEMP/pnpm12/bin/pnpm" install --frozen-lockfile --filter 't3...' | tail -5
+          wait "$compiler" || { tail -40 "$RUNNER_TEMP/compiler.log"; exit 1; }
+          tail -1 "$RUNNER_TEMP/compiler.log"
+      - name: Type-check the server entry
+        run: |
+          cd "$RUNNER_TEMP/t3"
+          time node "$GITHUB_WORKSPACE/packages/compiler/node_modules/tsc-ts/bin/tsc-ts.js" -p apps/server/check9.json --pretty false
+
+  build:
+    needs: smoke
+    if: ${{ contains(github.event.head_commit.message, '[full-run]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Free disk and add swap
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo swapoff -a
+          sudo fallocate -l 28G /swap-t3 && sudo chmod 600 /swap-t3
+          sudo mkswap /swap-t3 >/dev/null && sudo swapon /swap-t3
+          free -m; df -h / /mnt; nproc; lscpu | grep 'Model name'
+      - name: Prepare compiler and T3 tree
+        run: |
+          bash experiments/t3-server-run/setup-compiler.sh >"$RUNNER_TEMP/compiler.log" 2>&1 &
+          compiler=$!
+          mkdir "$RUNNER_TEMP/t3" && cd "$RUNNER_TEMP/t3"
+          git init -q && git remote add origin https://github.com/MusiCode1/t3code
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git fetch -q --depth 1 --filter=blob:none origin 73d11e099ea469a4b041d52295228441670bc6a2
+          git checkout -q FETCH_HEAD
+          git apply "$GITHUB_WORKSPACE/experiments/t3-server-run/t3.patch"
+          npm i -g --prefix "$RUNNER_TEMP/pnpm12" pnpm@12.26.0 >/dev/null
+          "$RUNNER_TEMP/pnpm12/bin/pnpm" install --frozen-lockfile --filter 't3...' | tail -5
+          wait "$compiler" || { tail -40 "$RUNNER_TEMP/compiler.log"; exit 1; }
+          tail -1 "$RUNNER_TEMP/compiler.log"
+      - name: Type-check the server entry
+        run: |
+          cd "$RUNNER_TEMP/t3"
+          time node "$GITHUB_WORKSPACE/packages/compiler/node_modules/tsc-ts/bin/tsc-ts.js" -p apps/server/check9.json --pretty false
+      - name: Build the server
+        run: |
+          export OUT=$RUNNER_TEMP/out
+          mapfile -t islands <experiments/t3-server-run/islands.txt
+          bash experiments/t3-server-run/build.sh "$RUNNER_TEMP/t3" apps/server/src/scriptcServe.ts t3-server "${islands[@]}"
+      - name: Start the built server
+        run: python3 experiments/t3-server-run/check-server.py "$RUNNER_TEMP/out/bin/t3-server" "$RUNNER_TEMP/out/logs/server.log"
+      - name: Collect
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/out"
+          ls -la . bin prof logs
+          tail -3 logs/*sampler.log
+          cat logs/*time.log
+          sudo dmesg | grep -i 'out of memory\|oom-kill' || true
+          for f in prof/*; do zstd -q --rm -T0 "$f"; done
+          [ ! -f t3-server.sclp ] || zstd -q -T0 t3-server.sclp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: t3-server-logs
+          path: |
+            ${{ runner.temp }}/out/logs
+            ${{ runner.temp }}/out/prof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: t3-server-output
+          path: |
+            ${{ runner.temp }}/out/bin
+            ${{ runner.temp }}/out/*.zst
+            ${{ runner.temp }}/out/cache/**/island-rounds-v1
