@@ -1,3 +1,4 @@
+import { createSyntaxCache } from "./syntax-cache-node.js";
 import { parallelEarlyErrors } from "./early-errors-node.js";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -68,6 +69,7 @@ export function createNodeFrontendServices(): FrontendServices {
       lookupPaths: (fromFile, specifier) =>
         createRequire(pathToFileURL(fromFile)).resolve.paths(specifier),
     },
+    createSyntaxCache(ts7Executable),
   );
   if (Number(process.env["SCRIPTC_FRONTEND_WORKERS"]) > 1)
     services.parallelEarlyErrors = parallelEarlyErrors;

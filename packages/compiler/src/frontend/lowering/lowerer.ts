@@ -2732,13 +2732,14 @@ function lowerToIrWithIslands(
     if (dynamic.strict !== null) result = { ...result, strictDynamic: dynamic.strict };
   }
   // Localized failure (SC6104): one performance warning per dynamic slot.
-  if (resultLowerer.dynamicSlots.length > 0) {
+  if (resultLowerer.dynamicSlots.size > 0) {
+    const slots = [...resultLowerer.dynamicSlots.values()];
     const operations = dynamicSlotOperationCounts(
       resultLowerer,
       resultLowerer.dynamicBodies,
-      resultLowerer.dynamicSlots,
+      slots,
     );
-    const dynamicSlots: DynamicSlotEntry[] = resultLowerer.dynamicSlots.map((slot, i) => ({
+    const dynamicSlots: DynamicSlotEntry[] = slots.map((slot, i) => ({
       operations: operations[i]!,
       loc: slot.loc,
       name: slot.failure.name,
@@ -7402,7 +7403,7 @@ export class Lowerer {
       checkedTable("degradedTypes", () => this.degradedTypes.size),
       checkedTable("rejectedGroups", () => this.rejectedGroups.size),
       checkedTable("lenientPieces", () => this.lenientPieces.size),
-      checkedTable("dynamicSlots", () => this.dynamicSlots.length),
+      irDataTable("dynamicSlots", this.dynamicSlots),
       checkedTable("parallelWarnings", () => this.parallelWarnings.length),
       checkedTable("retriedSymbols", () => this.retriedSymbols.size),
       checkedTable("dynamicClassValueRequests", () => this.dynamicClassValueRequests.size),
@@ -8154,7 +8155,7 @@ export class Lowerer {
    * (partial) degraded types its lowering mapped (withPartialHits). */
   readonly partialHits: Set<number>[] = [];
   /** The dynamic slots the commit points created: one SC6104 each. */
-  readonly dynamicSlots: DynamicSlot[] = [];
+  readonly dynamicSlots = new Map<string, DynamicSlot>();
   /** Parallel calls whose chunks run one after another: one SC6106 each
    * (lowering/parallel-loops.ts). */
   readonly parallelWarnings: ScrDiagnostic[] = [];
@@ -20082,13 +20083,10 @@ export class Lowerer {
   /** Records a dynamic slot whose unit lowered with it (one per site). */
   noteDynamicSlot(slot: DynamicSlot): void {
     if (slot.canonical === true) return;
-    const seen = this.dynamicSlots.some(
-      (s) =>
-        s.loc.file === slot.loc.file &&
-        s.loc.start === slot.loc.start &&
-        s.loc.end === slot.loc.end,
-    );
-    if (!seen) this.dynamicSlots.push(slot);
+    const { file, start, end } = slot.loc;
+    const key = JSON.stringify([file, start, end]);
+    if (!this.dynamicSlots.has(key)) this.dynamicSlots.set(key, slot);
+    else if (this.unitEvents) this.unitEvents.repeatedDynamicSlot = true;
   }
 
   /** The SC1090 refusal of checked-dynamic class fields in TypeScript

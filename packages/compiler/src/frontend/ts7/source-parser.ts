@@ -23,6 +23,12 @@ const SERVER_SOURCE_BUDGET = 256 * 1024;
  * roughly ten times their text — small next to a compile's heap. */
 const PARSED_SOURCE_BUDGET = 32 * 1024 * 1024;
 
+export interface SyntaxCache {
+  read(path: string, source: string): SourceFile | undefined;
+  write(path: string, source: string, file: SourceFile, parseMs: number): void;
+  close(): void;
+}
+
 interface ParsedSource {
   source: string;
   file: SourceFile;
@@ -57,6 +63,7 @@ export class Ts7SourceParser {
     cwd = process.cwd(),
     private readonly sourceBudget = SERVER_SOURCE_BUDGET,
     private readonly parsedSourceBudget = PARSED_SOURCE_BUDGET,
+    private readonly cache?: SyntaxCache,
   ) {
     this.cwd = resolve(cwd);
     this.configPath = tsgoPath(resolve(this.cwd, "__scriptc-source-parser.tsconfig.json"));
@@ -106,6 +113,13 @@ export class Ts7SourceParser {
       return this.previousFile;
     const retained = this.retained(path, source);
     if (retained !== undefined) return retained;
+    const cached = this.cache?.read(path, source);
+    if (cached) {
+      // previousPath tracks the server's actual open file.
+      this.retain(path, source, cached);
+      return cached;
+    }
+    const started = this.cache ? performance.now() : 0;
     let previousPath = this.previousPath;
     if (this.parsedSource >= this.sourceBudget) {
       this.api.close();
@@ -147,6 +161,7 @@ export class Ts7SourceParser {
       const project = snapshot.getProject(this.configPath);
       const file = project?.program.getSourceFile(path);
       if (file === undefined) throw new Error(`could not parse source file ${fileName}`);
+      this.cache?.write(path, source, file, performance.now() - started);
       this.previousPath = path;
       this.previousText = source;
       this.previousFile = file;

@@ -1,9 +1,18 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  readdirSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
+  createNodeFrontendServices,
   beginCompileServices,
   compileFrontendServices,
   endCompileServices,
@@ -149,4 +158,33 @@ test("ending more scopes than were opened does not revive a closed scope", () =>
   endCompileServices(services);
   expect(compileFrontendServices()).toBeNull();
   expect(() => services.parse("a.ts", "export const a = 1;", "ts")).toThrow("closed");
+});
+
+test("disk syntax entries respect the text and recover from a damaged package tree", () => {
+  const dir = mkdtempSync(join(tmpdir(), "scriptc-syntax-"));
+  vi.stubEnv("SCRIPTC_CACHE_DIR", dir);
+  vi.stubEnv("SCRIPTC_SYNTAX_CACHE", "1");
+  const path = join(dir, "node_modules", "lib", "index.ts");
+  const read = (text: string) => {
+    const services = createNodeFrontendServices();
+    try {
+      return services.parse(path, text, "ts").text;
+    } finally {
+      services.close();
+    }
+  };
+  try {
+    const first = "export const n = 1;";
+    expect(read(first)).toBe(first);
+    const root = join(dir, "syntax-v2", "dependencies");
+    const folder = join(root, readdirSync(root)[0]!);
+    const entry = join(folder, readdirSync(folder)[0]!);
+    expect(read(first)).toBe(first);
+    writeFileSync(entry, "damaged".repeat(10));
+    expect(read(first)).toBe(first);
+    expect(read("export const n = 2;")).toBe("export const n = 2;");
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

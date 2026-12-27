@@ -1,4 +1,13 @@
-import { existsSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  renameSync,
+  unlinkSync,
+} from "node:fs";
 import { availableParallelism } from "node:os";
 import {
   MessageChannel,
@@ -203,3 +212,71 @@ export const parallelEarlyErrors: typeof earlyErrorDiagnostics7 = (files, isModu
     return scanEarlyErrorsInWorkers(files, isModuleCode, count, url);
   return earlyErrorDiagnostics7(files, isModuleCode);
 };
+
+// Only cache clean syntax checks. The remaining files keep their source order,
+// and every file still contributes its text to the outer build's dependencies.
+export function cachedEarlyErrors(root: string, compiler: string): typeof earlyErrorDiagnostics7 {
+  const dir = join(root, "early-errors-v1", compiler);
+  return (files, isModuleCode) => {
+    const started = performance.now();
+    const pending: (typeof files)[number][] = [];
+    const keys: string[] = [];
+    let hits = 0,
+      writes = 0;
+    for (const sf of files) {
+      if (!isJsSourceFileName(sf.fileName)) continue;
+      sf.file.noteSourceText();
+      const key = createHash("sha256")
+        .update(JSON.stringify([sf.fileName, sf.file.writeTargets, isModuleCode(sf)]))
+        .update(sf.text, "utf16le")
+        .digest("hex");
+      try {
+        if (readFileSync(join(dir, key), "utf8") === key) {
+          hits++;
+          continue;
+        }
+      } catch {
+        /* Miss. */
+      }
+      pending.push(sf);
+      keys.push(key);
+    }
+    const scanned = performance.now();
+    const diagnostics = pending.length ? parallelEarlyErrors(pending, isModuleCode) : [];
+    const finished = performance.now();
+    if (!diagnostics.length && keys.length) {
+      let tmp: string | undefined;
+      try {
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        for (const key of keys) {
+          tmp = join(dir, randomUUID());
+          writeFileSync(tmp, key, { mode: 0o600, flag: "wx" });
+          renameSync(tmp, join(dir, key));
+          tmp = undefined;
+          writes++;
+        }
+      } catch {
+        if (tmp)
+          try {
+            unlinkSync(tmp);
+          } catch {
+            /* Best effort. */
+          }
+      }
+    }
+    if (process.env["SCRIPTC_TIMING"] === "1")
+      process.stderr.write(
+        "scriptc early-cache " +
+          JSON.stringify({
+            hits,
+            misses: pending.length,
+            writes,
+            readMs: scanned - started,
+            scanMs: finished - scanned,
+            writeMs: performance.now() - finished,
+          }) +
+          "\n",
+      );
+    return diagnostics;
+  };
+}

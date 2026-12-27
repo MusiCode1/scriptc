@@ -275,6 +275,8 @@ export function flagScalar(name: string, get: () => boolean, set: () => void): J
 
 /** The events of the unit being recorded (Lowerer.unitEvents). */
 export class UnitEvents {
+  // A replay cannot assume that another unit still contributes the site.
+  repeatedDynamicSlot = false;
   readonly rules = new Set<string>();
   readonly events: JournalEvent[] = [];
   /** Entries the unit changes in place, which its IR cannot show: a table
@@ -460,6 +462,7 @@ export function recordUnit(
   const { fn, poisoned } = host.lowerRecorded(name, recorder);
   const lowerMs = performance.now() - lowering;
   const reasons: string[] = [];
+  if (recorder.repeatedDynamicSlot) reasons.push("repeatedDynamicSlot");
   const grown: number[] = [];
   tables.forEach((table, index) => {
     if (table.size() === before[index]) return;

@@ -1,6 +1,14 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterAll, afterEach, expect, test, vi } from "vitest";
-import { earlyErrorBatchEnd, scanEarlyErrorsInWorkers } from "./early-errors-node.js";
+import { Worker } from "node:worker_threads";
+import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  cachedEarlyErrors,
+  earlyErrorBatchEnd,
+  scanEarlyErrorsInWorkers,
+} from "./early-errors-node.js";
 import { earlyErrorDiagnostics7 } from "./early-errors.js";
 import { closeSourceParser, parseSourceFile } from "./ts7/source-parser-node.js";
 
@@ -32,7 +40,18 @@ async function expectPortsReleased(before: number) {
 }
 
 afterAll(closeSourceParser);
-afterEach(() => {
+// A port may close before the worker exits. The next scan stays serial until exit.
+const exits: Promise<number>[] = [];
+beforeEach(() => {
+  const terminate = Worker.prototype.terminate;
+  vi.spyOn(Worker.prototype, "terminate").mockImplementation(function (this: Worker) {
+    const exit = terminate.call(this);
+    exits.push(exit);
+    return exit;
+  });
+});
+afterEach(async () => {
+  await Promise.all(exits.splice(0));
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
@@ -107,3 +126,18 @@ test.each([
     await expectPortsReleased(before);
   },
 );
+
+test("cached clean scripts are checked again after a source or module-mode change", () => {
+  const root = mkdtempSync(join(tmpdir(), "scriptc-early-"));
+  try {
+    const check = cachedEarlyErrors(root, "test");
+    const plain = parseSourceFile("script.js", "eval = 1;", "js");
+    expect(check([plain], () => false)).toEqual([]);
+    expect(check([plain], () => false)).toEqual([]);
+    expect(check([plain], () => true).length).toBeGreaterThan(0);
+    const changed = parseSourceFile("script.js", "function f() { let x; function x() {} }", "js");
+    expect(check([changed], () => false).length).toBeGreaterThan(0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

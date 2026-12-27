@@ -1,4 +1,4 @@
-import { Ts7SourceParser, type Ts7SourceKind } from "./ts7/source-parser.js";
+import { Ts7SourceParser, type SyntaxCache, type Ts7SourceKind } from "./ts7/source-parser.js";
 import { Ts7Host, type Ts7ApiFactory, type Ts7HostOptions } from "./ts7/program-host.js";
 import { lowerEsmInitsWithParser, rewriteBundlerCjsWithParser } from "./npm-static-rewrite-host.js";
 import { isBundlerCjsCandidate } from "./npm-static-rewrite-syntax.js";
@@ -124,6 +124,7 @@ export class FrontendServices {
     private readonly cwd = process.cwd(),
     private readonly comptimeEvaluator: ComptimeEvaluator | undefined = undefined,
     readonly runtimeModuleResolver: RuntimeModuleResolver | undefined = undefined,
+    private readonly syntaxCache?: SyntaxCache,
   ) {}
 
   private ensureOpen(): void {
@@ -138,6 +139,9 @@ export class FrontendServices {
       // checker server, and leaves it to the program's checker.
       (options) => createApi({ ...options, collectTiming: false, shared: false }),
       this.cwd,
+      undefined,
+      undefined,
+      this.syntaxCache,
     ));
   }
   parse(path: string, source: string, kind: Ts7SourceKind): SourceFile {
@@ -352,6 +356,7 @@ export class FrontendServices {
       for (const host of idle) host.closeConnection();
     } finally {
       parser?.close();
+      this.syntaxCache?.close();
     }
   }
 }

@@ -204,6 +204,7 @@ import { isFileTextPart, readTextParts, type TextPart, writeTextParts } from "./
 import { validateModule } from "./ir/validate.js";
 import { compilerOwnedFileRoots } from "./frontend/dts-paths.js";
 import { loadProgramWithServices } from "./frontend/program-node.js";
+import { cachedEarlyErrors } from "./frontend/early-errors-node.js";
 import { programHostLoads } from "./frontend/services.js";
 import { runFrontend, type FrontendFactory } from "./frontend/pipeline.js";
 import {
@@ -1368,7 +1369,11 @@ async function prepareExecutableInput(
       : null;
   const frontend = (): PreparedExecutableModule | CompileFailure => {
     const services = beginCompileServices();
+    const previousScan = services.parallelEarlyErrors;
     try {
+      const root = process.env["SCRIPTC_CACHE_DIR"];
+      if (root && compilerIdentity && process.env["SCRIPTC_SYNTAX_CACHE"] === "1")
+        services.parallelEarlyErrors = cachedEarlyErrors(root, compilerIdentity);
       return prepareExecutableModule(
         entryPath,
         opts,
@@ -1397,6 +1402,8 @@ async function prepareExecutableInput(
           : {},
       );
     } finally {
+      if (previousScan) services.parallelEarlyErrors = previousScan;
+      else delete services.parallelEarlyErrors;
       endCompileServices(services);
     }
   };

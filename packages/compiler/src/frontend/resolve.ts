@@ -91,6 +91,17 @@ interface PkgJson {
 }
 
 const pkgJsonCache = new Map<string, PkgJson | null>();
+// Keep each runtime manifest separate from the declaration view. The transform
+// creates fresh import and export trees and leaves all other fields untouched.
+const runtimeManifests = new WeakMap<PkgJson, PkgJson>();
+function runtimeManifest(raw: PkgJson): PkgJson {
+  const prior = runtimeManifests.get(raw);
+  if (prior) return prior;
+  const copy = { ...raw };
+  npmStaticTransformPkgJson(copy);
+  runtimeManifests.set(raw, copy);
+  return copy;
+}
 
 /** A manifest's typed view of its parsed fields. Node ignores a field whose
  * value is not the type it reads the field as, so a non-string `main` is
@@ -1051,16 +1062,8 @@ export function resolveBareModule(
     const rawPkg = pkgJsonOf(nmPkgDir);
     // The opted-in exports lookup runs over the SAME transformed document
     // the tsgo host serves (types stripped, runtime conditions preserved) — the two
-    // resolvers must answer one file. Cloned per lookup; never cached, so
-    // the raw cache stays clean for flagless compiles.
-    const pkg =
-      npmStatic && rawPkg !== null
-        ? (() => {
-            const clone = JSON.parse(JSON.stringify(rawPkg)) as PkgJson & Record<string, unknown>;
-            npmStaticTransformPkgJson(clone);
-            return clone;
-          })()
-        : rawPkg;
+    // resolvers must answer one file.
+    const pkg = npmStatic && rawPkg !== null ? runtimeManifest(rawPkg) : rawPkg;
     if (pkg?.exports !== undefined && !byPath) {
       const target = resolveExports(pkg.exports, subpath, conditions);
       if (target !== null) {
