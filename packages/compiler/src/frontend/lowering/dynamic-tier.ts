@@ -781,6 +781,13 @@ export function dynamicSlotOperationCounts(
 ): number[] {
   const counts = slots.map(() => 0);
   if (lowerer.degradedTypes.size === 0) return counts;
+  const slotsByDeclaredType = new Map<string, number[]>();
+  slots.forEach((slot, index) => {
+    const type = slot.failure.declaredType;
+    const candidates = slotsByDeclaredType.get(type);
+    if (candidates === undefined) slotsByDeclaredType.set(type, [index]);
+    else candidates.push(index);
+  });
   for (const fn of bodies) {
     // Generated helpers repeat their callers' locations; top-level code
     // (`%init.*`) counts like any function.
@@ -789,7 +796,9 @@ export function dynamicSlotOperationCounts(
       const found = causeSiteAt(lowerer, site.loc);
       if (found?.cause.kind !== "slot" || found.node === undefined) continue;
       const declaredType = found.cause.owner ?? found.cause.declaredType;
-      const index = slotOfSite(lowerer, slots, found.node, declaredType, found.cause.owner);
+      const candidates = slotsByDeclaredType.get(declaredType);
+      if (candidates === undefined) continue;
+      const index = slotOfSite(lowerer, slots, found.node, candidates, found.cause.owner);
       if (index >= 0) counts[index]!++;
     }
   }
@@ -803,13 +812,9 @@ function slotOfSite(
   lowerer: Lowerer,
   slots: readonly DynamicSlot[],
   node: ts.Node,
-  declaredType: string,
+  candidates: readonly number[],
   owner: string | undefined,
 ): number {
-  const candidates: number[] = [];
-  slots.forEach((slot, i) => {
-    if (slot.failure.declaredType === declaredType) candidates.push(i);
-  });
   if (candidates.length <= 1) return candidates[0] ?? -1;
   // The binding: the identifier or property itself for a whole slot, the
   // root of the access for a piece of a container.
