@@ -8,6 +8,7 @@ npm i -g --prefix "$RUNNER_TEMP/pnpm11" pnpm@11.1.3 >/dev/null
   npm i --ignore-scripts --no-audit --no-fund scriptc@0.6.0 @scriptc/libnode-linux-x64-gnu@0.6.0) &
 packs=$!
 cd "$repo"
+export PATH="$RUNNER_TEMP/pnpm11/bin:$PATH"
 "$RUNNER_TEMP/pnpm11/bin/pnpm" install --frozen-lockfile --ignore-scripts
 "$RUNNER_TEMP/pnpm11/bin/pnpm" build
 wait "$packs"

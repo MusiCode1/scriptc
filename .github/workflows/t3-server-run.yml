@@ -65,7 +65,8 @@ jobs:
           git checkout -q FETCH_HEAD
           git apply "$GITHUB_WORKSPACE/experiments/t3-server-run/t3.patch"
           npm i -g --prefix "$RUNNER_TEMP/pnpm12" pnpm@12.26.0 >/dev/null
-          "$RUNNER_TEMP/pnpm12/bin/pnpm" install --frozen-lockfile --filter 't3...' | tail -5
+          export PATH="$RUNNER_TEMP/pnpm12/bin:$PATH"
+          pnpm install --frozen-lockfile --filter 't3...' | tail -5
           wait "$compiler" || { tail -40 "$RUNNER_TEMP/compiler.log"; exit 1; }
           tail -1 "$RUNNER_TEMP/compiler.log"
       - name: Type-check the server entry
@@ -101,7 +102,8 @@ jobs:
           git checkout -q FETCH_HEAD
           git apply "$GITHUB_WORKSPACE/experiments/t3-server-run/t3.patch"
           npm i -g --prefix "$RUNNER_TEMP/pnpm12" pnpm@12.26.0 >/dev/null
-          "$RUNNER_TEMP/pnpm12/bin/pnpm" install --frozen-lockfile --filter 't3...' | tail -5
+          export PATH="$RUNNER_TEMP/pnpm12/bin:$PATH"
+          pnpm install --frozen-lockfile --filter 't3...' | tail -5
           wait "$compiler" || { tail -40 "$RUNNER_TEMP/compiler.log"; exit 1; }
           tail -1 "$RUNNER_TEMP/compiler.log"
       - name: Type-check the server entry
