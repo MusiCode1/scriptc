@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # build.sh <project dir> <entry> <name> [scriptc options...]
+# SEED names a file of packages to start with in Node, one per line.
 # Writes logs, the lowered program and the executable under $OUT.
 set -uo pipefail
 project=$1 entry=$2 name=$3
@@ -10,6 +11,11 @@ export SCRIPTC_CACHE_DIR=$OUT/cache SCRIPTC_CHECKER_SERVER=0 SCRIPTC_TIMING=1
 export SCRIPTC_ISLAND_ROUNDS_TRACE=1 SCRIPTC_ISLAND_CHECKPOINT=portable SCRIPTC_EMIT_WORKERS=3
 export SCRIPTC_LIBNODE=$GITHUB_WORKSPACE/packages/libnode-linux-x64-gnu
 cd "$project"
+if [ -n "${SEED:-}" ]; then
+  node "$GITHUB_WORKSPACE/experiments/t3-server-run/seed.mjs" "$entry" "$SEED" >"$OUT/logs/$name-seed.json" || exit 1
+  cat "$OUT/logs/$name-seed.json"
+  export SCRIPTC_ISLAND_SEED=$OUT/logs/$name-seed.json
+fi
 
 # Every 10 seconds: memory, swap, and the CPU seconds and size of the largest processes.
 (

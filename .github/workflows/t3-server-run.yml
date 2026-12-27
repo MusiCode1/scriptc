@@ -26,11 +26,12 @@ jobs:
           export OUT=$RUNNER_TEMP/out
           cp -r experiments/t3-server-run/smoke "$RUNNER_TEMP/smoke"
           (cd "$RUNNER_TEMP/smoke" && npm i --no-audit --no-fund)
-          LIMIT=15m bash experiments/t3-server-run/build.sh "$RUNNER_TEMP/smoke" main.ts smoke --node-island=effect
+          echo effect >"$RUNNER_TEMP/seed.txt"
+          LIMIT=15m SEED=$RUNNER_TEMP/seed.txt bash experiments/t3-server-run/build.sh "$RUNNER_TEMP/smoke" main.ts smoke
+          grep -F 'round 1 start islands=["effect"]' "$OUT/logs/smoke-build.log"
           "$OUT/bin/smoke" | tee native.txt
           node "$RUNNER_TEMP/smoke/main.ts" >node.txt
           diff node.txt native.txt
-          bash experiments/t3-server-run/build.sh "$RUNNER_TEMP/smoke" main.ts again --node-island=effect --from-lowered "$OUT/smoke.sclp" || echo "from-lowered check failed"
           ls -la "$OUT" "$OUT/prof"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -113,8 +114,7 @@ jobs:
       - name: Build the server
         run: |
           export OUT=$RUNNER_TEMP/out
-          mapfile -t islands <experiments/t3-server-run/islands.txt
-          bash experiments/t3-server-run/build.sh "$RUNNER_TEMP/t3" apps/server/src/scriptcServe.ts t3-server "${islands[@]}"
+          SEED=$PWD/experiments/t3-server-run/islands.txt bash experiments/t3-server-run/build.sh "$RUNNER_TEMP/t3" apps/server/src/scriptcServe.ts t3-server
       - name: Start the built server
         run: python3 experiments/t3-server-run/check-server.py "$RUNNER_TEMP/out/bin/t3-server" "$RUNNER_TEMP/out/logs/server.log"
       - name: Collect

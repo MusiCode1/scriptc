@@ -59,6 +59,7 @@ import {
   classifyRefusal,
   isIslandReasonCode,
 } from "../node-islands/classify.js";
+import { trackedReadFile } from "../frontend/input-tracker.js";
 import { packageDirOf, packageVersionOf } from "../node-islands/origin.js";
 import { describe } from "../node-islands/summary.js";
 import { resolveBareModule } from "../frontend/resolve.js";
@@ -293,6 +294,27 @@ type RoundOutcome =
   | { kind: "failed"; failure: CompileFailure }
   | { kind: "retry"; request: RoundRequest };
 
+/** SCRIPTC_ISLAND_SEED=<file>: the island set an earlier build of the same
+ * program decided, as a JSON array of `{ name, dir }` with each package's
+ * installed directory. The first round starts from it, as a retry round
+ * starts from the set the round before it grew, so packages no
+ * `--node-island` mark can name (a mark must match the no-island program)
+ * are covered too. */
+function seededIslands(): Map<string, IslandPackage> {
+  const file = process.env["SCRIPTC_ISLAND_SEED"];
+  const islands = new Map<string, IslandPackage>();
+  if (file === undefined || file === "") return islands;
+  const text = trackedReadFile(file);
+  if (text === null) throw new Error(`SCRIPTC_ISLAND_SEED: cannot read ${file}`);
+  for (const { name, dir } of JSON.parse(text) as { name: string; dir: string }[]) {
+    const version = packageVersionOf(dir);
+    if (version === null) throw new Error(`SCRIPTC_ISLAND_SEED: no package '${name}' in ${dir}`);
+    const reason = "an earlier build of this program ran it in Node";
+    islands.set(name, { name, version, dir, class: "packaging", reason });
+  }
+  return islands;
+}
+
 /** Release the parser/checker before native object generation begins.
  * `unitStore` keeps the lowered units of this build for the next one
  * (unit-reuse.ts). */
@@ -338,7 +360,7 @@ function prepareRounds(
   // unreachable before the next round loads (on pi the frontend's RSS grew
   // 5.3 -> 10 GB across three rounds while the rounds were recursive).
   let request: RoundRequest = {
-    islands: lowerIslands,
+    islands: lowerIslands.size > 0 ? lowerIslands : seededIslands(),
     modules: lowerModules,
     retryFences,
     unitStore,
