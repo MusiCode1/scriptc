@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { cp, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,11 +9,165 @@ import { compile } from "../src/index.js";
 const VARIABLES = [
   "SCRIPTC_CACHE_DIR",
   "SCRIPTC_INCR_LOWERING",
+  "SCRIPTC_INCR_DURABLE",
   "SCRIPTC_INCR_RECORD_FIRST",
   "SCRIPTC_INCR_VERIFY",
   "SCRIPTC_LOWER_JOURNAL_DUMP",
   "SCRIPTC_UNIT_CHANGED_DUMP",
 ];
+
+const journalChild = `
+  import fs from "node:fs";
+  import { syncBuiltinESMExports } from "node:module";
+  const [compiler, entry, outDir, outPath, action] = process.argv.slice(1);
+  const rename = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    const path = String(to);
+    if (action === "index-error" && path.endsWith(".index")) throw new Error("index write failed");
+    rename(from, to);
+    if ((action === "kill-after-index" && path.endsWith(".index")) ||
+        (action === "kill-after-payload" && path.endsWith(".units")))
+      process.kill(process.pid, "SIGKILL");
+  };
+  syncBuiltinESMExports();
+  const { compile } = await import(compiler);
+  const result = await compile(entry, { outDir, outPath, outputKind: "ir" });
+  console.log(JSON.stringify({ ok: result.ok, diagnostics: result.ok ? result.warnings ?? [] : result.diagnostics }));
+`;
+
+function journalBuild(
+  workspace: Workspace,
+  cache: string,
+  action = "build",
+  extraEnv: NodeJS.ProcessEnv = {},
+  reuse = true,
+) {
+  const env = { ...process.env };
+  for (const name of VARIABLES) delete env[name];
+  delete env["SCRIPTC_STREAM_MODE"];
+  const outDir = join(workspace.dir, "out");
+  const outPath = join(outDir, "main.ir.json");
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "-e",
+      journalChild,
+      new URL("../src/index.ts", import.meta.url).href,
+      join(workspace.dir, "main.ts"),
+      outDir,
+      outPath,
+      action,
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        ...env,
+        SCRIPTC_CACHE_DIR: cache,
+        SCRIPTC_TIMING: "1",
+        ...(reuse ? { SCRIPTC_INCR_LOWERING: "1", SCRIPTC_INCR_DURABLE: "1" } : {}),
+        ...extraEnv,
+      },
+      timeout: 90_000,
+    },
+  );
+  expect(child.error).toBeUndefined();
+  if (action.startsWith("kill-")) {
+    expect(child.signal, child.stderr).toBe("SIGKILL");
+    expect(child.stdout).toBe("");
+    expect(child.stderr).not.toContain('"phase":"unit-reuse"');
+  } else {
+    expect(child.status, child.stderr).toBe(0);
+  }
+  const timing = child.stderr.split("\n").find((line) => line.includes('"phase":"unit-reuse"'));
+  const stats = timing === undefined ? null : JSON.parse(timing.slice("scriptc lowering ".length));
+  return { outPath, result: child.stdout, stats };
+}
+
+function journalFixture(refusal = ""): Record<string, string> {
+  const declarations = Array.from(
+    { length: 80 },
+    (_, i) => `function unit${i}(value: number): number { return base(value) + ${i}; }`,
+  );
+  return {
+    "main.ts": [
+      'import { base } from "./dep.js";',
+      ...declarations,
+      ...declarations.map((_, i) => `console.log(unit${i}(${i}));`),
+      refusal,
+    ].join("\n"),
+    "dep.ts": "export function base(value: number): number { return value * 2; }\n",
+  };
+}
+
+test("durable journal reuses a published batch after a killed compiler", async () => {
+  const workspace = await Workspace.create(journalFixture());
+  try {
+    const cache = join(workspace.dir, "cache");
+    const stopped = journalBuild(workspace, cache, "kill-after-index");
+    await expect(readFile(stopped.outPath)).rejects.toMatchObject({ code: "ENOENT" });
+    const recovered = journalBuild(workspace, cache);
+    const recoveredIr = await readFile(recovered.outPath, "utf8");
+    expect(recovered.stats).toMatchObject({
+      candidates: 64,
+      hits: 64,
+      journal: { batchesRead: 1 },
+    });
+    expect(recovered.stats.journal.peakPending).toBeLessThan(64);
+    const clean = journalBuild(workspace, cache, "build", {}, false);
+    expect(clean.result).toBe(recovered.result);
+    expect(JSON.parse(clean.result).ok).toBe(true);
+    expect(await readFile(clean.outPath, "utf8")).toBe(recoveredIr);
+
+    const changedMode = journalBuild(workspace, cache, "build", { SCRIPTC_STREAM_MODE: "dyn" });
+    expect(changedMode.stats).toMatchObject({ candidates: 0, hits: 0 });
+    // Keep the installed compiler's proof, but supply a different identity
+    // to exercise the same namespace change as another compiler installation.
+    const proofPath = join(cache, "units-v1", "compiler-identity.json");
+    const proof = JSON.parse(await readFile(proofPath, "utf8"));
+    await writeFile(proofPath, JSON.stringify({ ...proof, digest: "b".repeat(64) }));
+    expect(journalBuild(workspace, cache).stats).toMatchObject({ candidates: 0, hits: 0 });
+    await writeFile(proofPath, JSON.stringify(proof));
+
+    await workspace.edit("dep.ts", "* 2", "* 3");
+    expect(journalBuild(workspace, cache).stats).toMatchObject({ candidates: 0, hits: 0 });
+    await workspace.edit("main.ts", "+ 0;", "+ 100;");
+    const changed = journalBuild(workspace, cache);
+    expect(changed.stats).toMatchObject({ candidates: 0, hits: 0 });
+    const changedIr = await readFile(changed.outPath, "utf8");
+    expect(changedIr).not.toBe(recoveredIr);
+    expect(journalBuild(workspace, cache, "build", {}, false).result).toBe(changed.result);
+    expect(await readFile(changed.outPath, "utf8")).toBe(changedIr);
+  } finally {
+    await workspace.dispose();
+  }
+});
+
+test("durable journal ignores unpublished payloads and still reports refusals", async () => {
+  const workspace = await Workspace.create(journalFixture('process.emit("exit", 0);'));
+  try {
+    const cache = join(workspace.dir, "cache");
+    journalBuild(workspace, cache, "kill-after-payload");
+    const failedWrites = journalBuild(workspace, cache, "index-error");
+    expect(failedWrites.stats).toMatchObject({
+      candidates: 0,
+      hits: 0,
+      journal: { batchesPublished: 0, peakPending: 64 },
+    });
+    journalBuild(workspace, cache, "kill-after-index");
+    const recovered = journalBuild(workspace, cache);
+    const clean = journalBuild(workspace, cache, "build", {}, false);
+    expect(recovered.stats?.hits).toBeGreaterThan(0);
+    expect(JSON.parse(clean.result)).toMatchObject({ ok: false });
+    expect(JSON.parse(clean.result).diagnostics).not.toHaveLength(0);
+    expect(recovered.result).toBe(clean.result);
+    expect(failedWrites.result).toBe(clean.result);
+  } finally {
+    await workspace.dispose();
+  }
+});
 
 afterEach(() => {
   for (const name of VARIABLES) delete process.env[name];

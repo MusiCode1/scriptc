@@ -18522,6 +18522,16 @@ export class Lowerer {
                 );
               },
             },
+            unitStore.journalDirectory === undefined ||
+              this.recordSource !== null ||
+              this.recordSink !== null
+              ? null
+              : {
+                  generalNodeStreams: this.generalNodeStreams,
+                  dynNodeStreams: this.dynNodeStreams,
+                  roots: extraRoots ?? null,
+                  readOnly: this.reuseReadOnly,
+                },
           );
     const recorded =
       journalMode() === "serial" ||
@@ -18593,6 +18603,9 @@ export class Lowerer {
               if (file !== null) reuse.note(name, file, record, applied, files);
               else reuse.noteUnfiled(name, applied);
             },
+            ...(unitStore?.journalDirectory === undefined
+              ? {}
+              : { checkpoint: (contents: HeldTables) => reuse.checkpoint(() => contents.check()) }),
           };
     const recordLines: string[] = [];
     const drainUnits = (): void => {
@@ -18634,6 +18647,7 @@ export class Lowerer {
         }
       }
       held?.check();
+      if (unitStore?.journalDirectory !== undefined) reuse?.flush();
     };
     const drainStarted = performance.now();
     drainUnits();
@@ -18758,7 +18772,7 @@ export class Lowerer {
       if (!this.reuseReadOnly) reuse.finish();
       if (process.env["SCRIPTC_TIMING"] === "1")
         process.stderr.write(
-          `scriptc lowering ${JSON.stringify({ phase: "unit-reuse", ...timingProcessMetrics(), ...reuse.stats })}\n`,
+          `scriptc lowering ${JSON.stringify({ phase: "unit-reuse", ...timingProcessMetrics(), ...reuse.stats, ...(unitStore?.journalDirectory === undefined ? {} : { journal: reuse.journalStats }) })}\n`,
         );
     }
     if (recorded !== null && process.env["SCRIPTC_TIMING"] === "1")

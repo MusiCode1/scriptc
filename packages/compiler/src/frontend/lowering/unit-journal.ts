@@ -413,6 +413,8 @@ export interface WaveReuse {
     applied: boolean,
     files: readonly string[] | null,
   ): void;
+  /** Publish a full batch only after checking the held table contents. */
+  checkpoint?(contents: HeldTables): void;
 }
 
 /** What lowering one unit with its events recording produced. */
@@ -633,6 +635,7 @@ export function lowerWaveRecorded(
     for (const table of tables) table.attach?.();
     if (stored !== null && reuse!.verify) reuse!.check(name, stored, pending, unit);
     reuse?.note(name, record, false, unit.files);
+    reuse?.checkpoint?.(contents);
   }
   if (held === null) contents.check();
 }

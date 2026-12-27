@@ -44,6 +44,9 @@
  * By default the first build writes only declaration tables. With
  * SCRIPTC_INCR_RECORD_FIRST=1 it also records units for the first edit,
  * even when a different unit failed and the pass reached finish().
+ * SCRIPTC_INCR_DURABLE=1 instead publishes batches during reachable emit.
+ * This store uses an exact program snapshot, including the lowering pass's
+ * stream representation. It can reuse units from an interrupted build.
  *
  * Applying a record goes through applyRecord, which still lowers the unit
  * when the record disagrees with what this build holds by the unit's turn.
@@ -59,7 +62,12 @@ import { IrReader, IrWriter, decodeFunctionBinary } from "../../ir/codec.js";
 import { IR_CODEC_LAYOUT } from "../../ir/codec.generated.js";
 import { IR_VERSION } from "../../ir/serialize.js";
 import * as ts from "../ts7/adapter.js";
-import { invalidateTrackedPath } from "../input-tracker.js";
+import { frontendEnvironment } from "../environment.js";
+import {
+  currentFrontendDependencies,
+  invalidateTrackedPath,
+  trackedWholeText,
+} from "../input-tracker.js";
 import { isJsSourceFileName } from "../tsc-codes.js";
 import {
   decodeRecordFunction,
@@ -67,12 +75,15 @@ import {
   type StoredRecord,
   type UnitRecord,
 } from "./unit-journal.js";
+import { UNITS_PER_BATCH, UnitJournalStore, type BatchIndex } from "./unit-journal-store.js";
 import { RESPONSE_OWN_MEMBERS } from "./lower-stdlib.js";
 
 /** Where a build's unit entries live. The store's owner keys the program
  * entry by everything the lowered module depends on besides the program's
  * sources: the compiler, the entry, the options and the target. */
 export interface UnitStore {
+  /** Private namespace for opt-in batches, already scoped to compiler and build options. */
+  readonly journalDirectory?: string;
   /** The program entry the last build with the same key wrote, or null. */
   readProgram(): Uint8Array | null;
   writeProgram(bytes: Uint8Array): void;
@@ -119,6 +130,9 @@ export function directoryUnitStore(directory: string, key: string): UnitStore {
   };
   const programPath = join(directory, "program", key);
   return {
+    ...(process.env["SCRIPTC_INCR_DURABLE"] === "1"
+      ? { journalDirectory: join(directory, "journal-v1", key) }
+      : {}),
     readProgram: () => read(programPath),
     writeProgram: (bytes) => write(programPath, bytes),
     readFile: (name) => (/^[0-9a-f]{64}$/.test(name) ? read(join(directory, "files", name)) : null),
@@ -820,6 +834,14 @@ function surfaceNames(declaration: DeclarationNode): Set<string> {
   return names;
 }
 
+/** Pass identity in addition to the program and the store owner's build key. */
+interface UnitJournalPass {
+  readonly generalNodeStreams: boolean;
+  readonly dynNodeStreams: boolean;
+  readonly roots: readonly string[] | null;
+  readonly readOnly: boolean;
+}
+
 /** What a build knows about the units it lowers, and what it writes. */
 export class UnitReuse {
   /** Whether this build records its units. By default a build that finds no program
@@ -839,6 +861,10 @@ export class UnitReuse {
   private readonly rewritten = new Set<string>();
   /** The emitted-function names this build lowered rather than applied. */
   private readonly lowered = new Set<string>();
+  /** Durable mode retains a single decoded batch and only the pending writes. */
+  private readonly pending = new Map<string, StoredUnit>();
+  private readIndex: BatchIndex | null = null;
+  private readUnits: Map<string, StoredUnit> | null = null;
   /** Counts, and the time opening (tables and changed names) and finishing
    * (writing entries) took, in milliseconds. */
   readonly stats = {
@@ -855,6 +881,7 @@ export class UnitReuse {
     json: 0,
     storeMs: 0,
   };
+  readonly journalStats = { batchesRead: 0, batchesPublished: 0, peakPending: 0 };
 
   private constructor(
     private readonly store: UnitStore,
@@ -863,9 +890,12 @@ export class UnitReuse {
     previous: { program: string; tables: Map<string, FileTable> } | null,
     nodes: readonly DeclarationNode[],
     aliases: readonly Alias[],
+    private readonly journal: UnitJournalStore | null = null,
+    private readonly readOnly = false,
   ) {
     this.previous = previous !== null && previous.program === program ? previous.tables : null;
-    this.records = previous !== null || process.env["SCRIPTC_INCR_RECORD_FIRST"] === "1";
+    this.records =
+      journal !== null || previous !== null || process.env["SCRIPTC_INCR_RECORD_FIRST"] === "1";
     this.changed =
       this.previous === null ? new Set() : changedNames(this.previous, tables, nodes, aliases);
     this.stats.changedNames = this.changed.size;
@@ -878,16 +908,43 @@ export class UnitReuse {
     program: ts.Program,
     files: readonly ts.SourceFile[],
     hooks: UnitReuseHooks,
+    pass: UnitJournalPass | null = null,
   ): UnitReuse {
     const started = performance.now();
-    const own = new Set(files);
     const tables = new Map<string, FileTable>();
-    const nodes: DeclarationNode[] = [];
-    const aliases: Alias[] = [];
-    const previous = readProgram(store);
     const digest = createHash("sha256").update(
       `${PROGRAM_MAGIC}\n${IR_VERSION}\n${IR_CODEC_LAYOUT}\n`,
     );
+    if (store.journalDirectory !== undefined && pass !== null) {
+      digest.update(
+        JSON.stringify({
+          node: process.version,
+          generalNodeStreams: pass.generalNodeStreams,
+          dynNodeStreams: pass.dynNodeStreams,
+          roots: pass.roots,
+          environment: frontendEnvironment().filter(
+            ([name]) =>
+              name !== "SCRIPTC_LOWER_JOURNAL_DUMP" && name !== "SCRIPTC_UNIT_CHANGED_DUMP",
+          ),
+          compilerOptions: program.getCompilerOptions(),
+          order: files.map((sf) => sf.fileName),
+        }),
+      );
+      for (const sf of program.getSourceFiles()) {
+        // A later semantic cache must account for the source observations
+        // that replaying a record would otherwise skip.
+        trackedWholeText(sf.fileName);
+        digest.update(JSON.stringify([sf.fileName, digestOf(sf.text)]));
+      }
+      const journal = new UnitJournalStore(store.journalDirectory, digest.digest("hex"));
+      const reuse = new UnitReuse(store, "", tables, null, [], [], journal, pass.readOnly);
+      reuse.stats.openMs = performance.now() - started;
+      return reuse;
+    }
+    const own = new Set(files);
+    const nodes: DeclarationNode[] = [];
+    const aliases: Alias[] = [];
+    const previous = readProgram(store);
     for (const sf of files) {
       const file = fileTable(sf, hooks, previous?.tables.get(sf.fileName));
       tables.set(sf.fileName, file.table);
@@ -914,6 +971,7 @@ export class UnitReuse {
     source: ts.Node | null,
     owners: readonly ts.Node[],
   ): StoredRecord | null {
+    if (this.journal !== null) return source === null ? null : this.journalCandidate(name);
     if (this.previous === null || source === null) return null;
     const before = this.previous.get(file);
     const now = this.tables.get(file);
@@ -964,6 +1022,51 @@ export class UnitReuse {
     return storedRecord(stored);
   }
 
+  private journalCandidate(name: string): StoredRecord | null {
+    const index = this.journal!.index(name);
+    if (index === undefined) return null;
+    if (this.readIndex !== index) {
+      const started = performance.now();
+      this.readIndex = index;
+      const bytes = this.journal!.read(index);
+      this.readUnits = bytes === null ? null : decodeFileEntry(bytes, index.units);
+      this.stats.readMs += performance.now() - started;
+      this.journalStats.batchesRead++;
+    }
+    const unit = this.readUnits?.get(name);
+    if (unit === undefined) return null;
+    this.stats.candidates++;
+    try {
+      const candidate = storedRecord(unit);
+      const fn = candidate.fn();
+      if (fn !== null && fn.name !== name) return null;
+      return { record: candidate.record, fn: () => fn };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Check the tables before publishing a full batch. A drain whose table
+   * validation throws leaves its pending batch unpublished. */
+  checkpoint(check: () => void): void {
+    if (this.pending.size < UNITS_PER_BATCH) return;
+    check();
+    this.flush();
+  }
+
+  /** Publish the tail after the drain has checked its held tables. */
+  flush(): void {
+    if (this.pending.size === 0) return;
+    const dependencies = currentFrontendDependencies();
+    if (
+      dependencies !== null &&
+      dependencies.stable &&
+      this.journal!.publish([...this.pending.keys()], encodeFileEntry(this.pending), dependencies)
+    )
+      this.journalStats.batchesPublished++;
+    this.pending.clear();
+  }
+
   /** Notes the record a unit of `file` lowered to, with the files its
    * binary function names (RecordedUnit.files), or the stored record it
    * applied (`applied`). A unit without a record is noted with null. */
@@ -974,6 +1077,14 @@ export class UnitReuse {
     applied: boolean,
     files: readonly string[] | null,
   ): void {
+    if (this.journal !== null) {
+      this.noteUnfiled(name, applied);
+      if (!applied && !this.readOnly && record !== null) {
+        this.pending.set(name, storedUnit(record, files, file));
+        this.journalStats.peakPending = Math.max(this.journalStats.peakPending, this.pending.size);
+      }
+      return;
+    }
     let units = this.written.get(file);
     if (units === undefined) {
       units = new Map();
@@ -1021,6 +1132,7 @@ export class UnitReuse {
    * entry. A file none of whose units this build lowered or applied keeps
    * no entry. */
   finish(): void {
+    if (this.journal !== null) return;
     const started = performance.now();
     for (const [path, table] of this.tables) {
       const units = this.written.get(path);
@@ -1182,14 +1294,25 @@ function encodeFileEntry(units: Map<string, StoredUnit>): Uint8Array {
 
 function readFileEntry(store: UnitStore, name: string): Map<string, StoredUnit> | null {
   const bytes = store.readFile(name);
-  if (bytes === null) return null;
+  return bytes === null ? null : decodeFileEntry(bytes);
+}
+
+function decodeFileEntry(
+  bytes: Uint8Array,
+  expected?: readonly string[],
+): Map<string, StoredUnit> | null {
   try {
     const r = new IrReader(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
     if (r.str() !== FILE_MAGIC) return null;
     const units = new Map<string, StoredUnit>();
-    for (let count = r.length(); count > 0; count--) {
+    const count = r.length();
+    if (expected !== undefined && count !== expected.length) return null;
+    for (let index = 0; index < count; index++) {
       const unit = JSON.parse(r.str()) as { record: UnitRecord; files: string[] };
-      const fn = r.byte() === 0 ? null : r.blob();
+      const binary = r.byte();
+      if (expected !== undefined && (unit.record.name !== expected[index] || binary > 1))
+        return null;
+      const fn = binary === 0 ? null : r.blob();
       units.set(unit.record.name, { record: unit.record, files: unit.files, bytes: fn });
     }
     return r.done() ? units : null;

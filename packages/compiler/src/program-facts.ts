@@ -1141,9 +1141,9 @@ export const PROGRAM_SCANS: readonly ProgramScan[] = [
   ),
   scan(
     "frontend/lowering/unit-reuse.ts#UnitReuse",
-    1,
+    2,
     "key",
-    "a digest of the files a reused unit does not own",
+    "a digest of the files a reused unit does not own, or every file for a durable batch",
   ),
   decides("frontend/node-api-import.ts#programImportsNodeApi", 1, "imports-node-api"),
   decides(

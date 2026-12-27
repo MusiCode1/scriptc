@@ -340,6 +340,7 @@ let synchronousTracker: FrontendInputTracker | undefined;
 
 export class FrontendInputTracker {
   private readonly probes = new Map<string, FrontendInputProbe>();
+  private dependencySnapshot: FrontendInputSnapshot | null = null;
   private stable = true;
   /** Why `stable` is false: the first cause. */
   private unstable: string | undefined;
@@ -694,6 +695,7 @@ export class FrontendInputTracker {
       return;
     }
     const key = `${probe.op}\0${probe.path}`;
+    this.dependencySnapshot = null;
     const previous = this.probes.get(key);
     const merged = previous === undefined ? null : sameFileContent(previous, probe);
     if (
@@ -738,19 +740,23 @@ export class FrontendInputTracker {
    * rather than pretend the observation set is complete. `reason` says
    * what was not observed; the first one given is kept. */
   markUnstable(reason?: string): void {
+    this.dependencySnapshot = null;
     this.stable = false;
     this.unstable ??= reason;
   }
 
-  snapshot(): FrontendInputSnapshot {
-    return {
+  snapshot(includeText = true): FrontendInputSnapshot {
+    if (!includeText && this.dependencySnapshot !== null) return this.dependencySnapshot;
+    const snapshot: FrontendInputSnapshot = {
       version: 1,
-      probes: [...this.probes.values(), ...this.textProbes()].sort((a, b) =>
+      probes: [...this.probes.values(), ...(includeText ? this.textProbes() : [])].sort((a, b) =>
         a.path === b.path ? a.op.localeCompare(b.op) : a.path.localeCompare(b.path),
       ),
       stable: this.stable,
       ...(this.stable || this.unstable === undefined ? {} : { unstable: this.unstable }),
     };
+    if (!includeText) this.dependencySnapshot = snapshot;
+    return snapshot;
   }
 }
 
@@ -762,6 +768,19 @@ function record(probe: FrontendInputProbe): void {
  * one the native frontend installs, else the async-context one. */
 function activeFrontendTracker(): FrontendInputTracker | undefined {
   return synchronousTracker ?? activeTracker.getStore();
+}
+
+/** The current frontend's exact filesystem and host dependencies. The unit
+ * journal keys source locations by the full program texts. */
+export function currentFrontendDependencies(): FrontendInputSnapshot | null {
+  return activeFrontendTracker()?.snapshot(false) ?? null;
+}
+
+/** Observations already validated by an exact-input cache are also inputs
+ * of any artifacts written by this frontend. */
+export function recordFrontendDependencies(snapshot: FrontendInputSnapshot): void {
+  const tracker = activeFrontendTracker();
+  if (tracker !== undefined) for (const probe of snapshot.probes) tracker.record(probe);
 }
 
 /** Runs the synchronous `fn` under a tracker of its own, inside the running
