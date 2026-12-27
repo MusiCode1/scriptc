@@ -12203,6 +12203,15 @@ function mentionsErasedTypeParamIn(
       .constituentTypes(type)
       .some((part) => mentionsErasedTypeParamAt(part, ctx, depth + 1, walk));
   if ((type.flags & ts.TypeFlags.Object) === 0) return false;
+  // An unresolved mapped type can expose no properties to inspect. Its
+  // alias still names the inputs that determine the shape, such as the T
+  // in Omit<T, "id"> when T has no known keys.
+  if (
+    isMappedShape(type) &&
+    checker.getPropertiesOfType(type).length === 0 &&
+    type.getAliasTypeArguments().some((arg) => mentionsErasedTypeParamAt(arg, ctx, depth + 1, walk))
+  )
+    return true;
   if (
     (type as ts.Type).isTypeReference() &&
     checker

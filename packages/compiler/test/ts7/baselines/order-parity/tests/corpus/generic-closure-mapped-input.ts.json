@@ -1,0 +1,6 @@
+{
+ "order": [
+  "<repo>/tests/corpus/generic-closure-mapped-input.ts"
+ ],
+ "diags": []
+}
