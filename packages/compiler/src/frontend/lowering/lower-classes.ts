@@ -16016,6 +16016,25 @@ export function lowerNew(lowerer: Lowerer, expr: ts.NewExpression): IrExpr {
       let mapped = lowerer.mapTypeOf(tsType);
       const fieldType = assignedThisFieldType(lowerer, expr);
       if (mapped?.kind !== "set" && fieldType?.kind === "set") mapped = fieldType;
+      // A fresh literal seed can box its keys directly for a wider binding.
+      // Converting an existing Set instead would break aliases.
+      const decl = expr.parent;
+      const seed = expr.arguments?.nodes[0];
+      if (
+        mapped?.kind === "set" &&
+        mapped.elem.kind !== "dyn" &&
+        decl &&
+        ts.isVariableDeclaration(decl) &&
+        decl.initializer === expr &&
+        ts.isIdentifier(decl.name) &&
+        decl.type &&
+        seed &&
+        ts.isArrayLiteralExpression(seed) &&
+        !seed.elements.nodes.some(ts.isSpreadElement)
+      ) {
+        const target = lowerer.mapTypeOf(lowerer.checker.getTypeFromTypeNode(decl.type));
+        if (target?.kind === "set" && target.elem.kind === "dyn") mapped = target;
+      }
       if (mapped?.kind === "set" && (expr.arguments?.nodes.length ?? 0) === 1) {
         const seeded = lowerSetSeedNew(lowerer, expr.arguments!.nodes[0]!, mapped);
         if (seeded) return seeded;

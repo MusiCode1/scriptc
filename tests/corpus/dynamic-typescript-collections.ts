@@ -1,0 +1,26 @@
+// TypeScript can consume unchecked input without erasing the result of a
+// separate, typed collection. Both kinds of value enter the same callback.
+const visible: ReadonlySet<unknown> = new Set(["a", "b", "a"]);
+const mixed: Set<unknown> = new Set([1, 2, 1]);
+mixed.add("1");
+console.log(visible.size, visible.has(1), mixed.size, mixed.has(1), mixed.has("1"));
+
+function group(items: any) {
+  const groups = Map.groupBy(items, (item: any, i) => {
+    const { name, ...rest } = item?.data ?? {};
+    console.log(i, JSON.stringify(rest));
+    return visible.has(name) ? name : "other";
+  });
+  const byIndex = Object.groupBy(items, (_: any, i) => i % 2);
+  console.log(groups.size, groups.get("a")?.length, groups.get("other")?.length);
+  console.log(Object.keys(byIndex).join(","));
+}
+group([{ data: { name: "a", extra: 1 } }, null, { data: { name: "a" } }]);
+
+function update(item: any) {
+  let calls = 0;
+  function get(): any { calls++; return item; }
+  console.log(get().value++, --get().value, ++get().value, get().value--, item.value, calls);
+}
+update({ value: "31" });
+update({ value: 12n });

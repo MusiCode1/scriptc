@@ -61,10 +61,7 @@ export function lowerGroupByStaticCall(
   const items = lowerer.lowerExpr(call.arguments.nodes[0]!);
   const elem = groupedElement(lowerer, items.type);
   if (elem === null) {
-    // A JavaScript source groups a checked-dynamic value (`Object.groupBy(items,
-    // f)` on an untyped parameter, `Map.groupBy([])`): the elements, the keys
-    // and the result are dynamic, so the whole loop runs on the
-    // checked-dynamic tree (dynamic-grouping below) instead of a typed helper.
+    // An untyped iterable needs the checked-dynamic iterator and accumulator.
     const dynamic = lowerDynamicGroupByCall(lowerer, call, items, null, isMap, loc);
     if (dynamic) return dynamic;
     lowerer.noLowering(
@@ -165,8 +162,8 @@ export function lowerGroupByStaticCall(
   return { kind: "call", callee: helper, args: [items, f], type: resultT, loc };
 }
 
-/** The checked-dynamic `Object.groupBy`/`Map.groupBy` (a JavaScript source
- * over an untyped value), Node's ArrayGroupBy over the checked-dynamic tree:
+/** The checked-dynamic `Object.groupBy`/`Map.groupBy` runs Node's ArrayGroupBy
+ * over the checked-dynamic tree:
  *
  *   g = new Map() | Object.create(null)
  *   it = %iterator%(source)             // the source's own iterator, walked LIVE
@@ -178,9 +175,8 @@ export function lowerGroupByStaticCall(
  *   return g
  *
  * The result is dynamic; assignment to a typed slot converts through the
- * usual checked-dynamic boundary. Null when the source is not dynamic or the
- * call is not in a JavaScript source (a typed source keeps its typed helper,
- * and its fences). */
+ * usual checked-dynamic boundary. TypeScript inputs with a native collection
+ * type keep their typed helper and its fences. */
 function lowerDynamicGroupByCall(
   lowerer: Lowerer,
   call: ts.CallExpression,
@@ -189,7 +185,7 @@ function lowerDynamicGroupByCall(
   isMap: boolean,
   loc: SrcLoc,
 ): IrExpr | null {
-  if (!isJsSourceFile(ts.getSourceFileOfNode(call))) return null;
+  if (!isJsSourceFile(ts.getSourceFileOfNode(call)) && items.type.kind !== "dyn") return null;
   // The checked-dynamic grouping builds a generic checked-dynamic Map. It
   // converts to a typed result only when that result states no key/value
   // types (`Map<any, any>`, what an untyped source's call is typed as); a

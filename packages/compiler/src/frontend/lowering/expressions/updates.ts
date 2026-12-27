@@ -674,7 +674,12 @@ export function lowerIncDec(
         ),
       );
     }
-    if (isJsSourceFile(ts.getSourceFileOfNode(expr)) && lowerer.dynConvertible(raw.type)) {
+    if (
+      (raw.type.kind === "dyn" &&
+        ts.isPropertyAccessExpression(access) &&
+        ts.isIdentifier(access.name)) ||
+      (isJsSourceFile(ts.getSourceFileOfNode(expr)) && lowerer.dynConvertible(raw.type))
+    ) {
       const receiver = save(lowerer.coerceInto(access.expression, raw, DYN), "%incrementReceiver");
       const key = save(
         ts.isElementAccessExpression(access)
