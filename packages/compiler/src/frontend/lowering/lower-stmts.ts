@@ -347,6 +347,7 @@ import { classesHoldingOwnCode, classHoldsOwnCode } from "./builtins/errors.js";
 import { classForInHasKey, classPropertiesHelper } from "./class-dynamic-dispatch.js";
 import {
   classHasIndexSignature,
+  constructorViewProperty,
   genericIfaceBindingKeepsClass,
   lowerClassStaticRead,
   fenceStaticAccessorUpdate,
@@ -5045,13 +5046,11 @@ export function lowerBindingPattern(
             value = { kind: "varRef", localId: got.id, type: value.type, loc };
           }
         } else if (
-          classHasIndexSignature(info) &&
+          (classHasIndexSignature(info) || constructorViewProperty(lowerer, info, propName)) &&
           !isCompiledPrototypeMember(lowerer, info, propName)
         ) {
-          // A class with an index signature: a name no class on the chain
-          // declares is the member read of that name, an own property of
-          // the instance in its checked-dynamic view (absent reads
-          // undefined).
+          // Index signatures and constructor-supplied properties can name
+          // fields stored on the instance's checked-dynamic view.
           value = {
             kind: "dynKeyGet",
             value: lowerer.coerceToExpected(srcRef(), DYN),

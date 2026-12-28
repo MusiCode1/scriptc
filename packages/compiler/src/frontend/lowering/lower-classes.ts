@@ -409,6 +409,66 @@ function perInstanceMember(node: ts.Node): boolean {
   return !ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword);
 }
 
+function classHeritageBase(
+  lowerer: Lowerer,
+  base: ClassInfo,
+  heritage: ts.ExpressionWithTypeArguments,
+): ClassInfo {
+  // A generic declaration contributes layout. Resolve the same specialization
+  // for a named base and a namespace member, including checked-dynamic arguments.
+  if (base.generic) {
+    const mapped = genericClassInstanceType(
+      lowerer,
+      base.generic.decl,
+      lowerer.checker.getTypeAtLocation(heritage),
+      undefined,
+      true,
+    );
+    const concrete = mapped?.kind === "object" ? lowerer.classes.get(mapped.className) : undefined;
+    if (!concrete || concrete.generic) {
+      lowerer.unsupported(
+        "SC1090",
+        heritage,
+        `extending the generic class '${ts.getTextOfNode(heritage.expression)}' without a compiled concrete instantiation (the type arguments must map — see the instantiation's own diagnostic)`,
+      );
+    }
+    return concrete;
+  }
+  if (!heritage.typeArguments?.nodes || base.def.runtime) return base;
+  // A generic construct signature over a fixed class changes the type seen
+  // by the caller. Static npm imports can expose just the JS implementation,
+  // where the signature and its parameters have already been erased.
+  if (base.decl && !base.decl.typeParameters?.nodes.length) {
+    if (isJsSourceFile(ts.getSourceFileOfNode(base.decl))) return base;
+    const signatures = lowerer.checker.getConstructSignatures(lowerer.typeOf(heritage.expression));
+    if (signatures.length === 1 && signatures[0]!.getTypeParameters().length > 0) return base;
+  }
+  lowerer.unsupported("SC1090", heritage, "extending generic classes");
+}
+
+// A constructor can install the fields of its argument on the instance
+// without a class declaration for each field. Read those names through the
+// live property bag, just like a dotted read of the same instance.
+export function constructorViewProperty(lowerer: Lowerer, info: ClassInfo, name: string): boolean {
+  for (let c: ClassInfo | null = info; c?.base; c = c.base) {
+    if (!c.decl || !c.base.decl || c.base.decl.typeParameters?.nodes.length) continue;
+    const heritage = extendsElementOf(c.decl);
+    if (!heritage?.typeArguments?.nodes.length) continue;
+    const prop = lowerer.checker.getPropertyOfType(lowerer.typeOf(heritage), name);
+    if (prop && (prop.flags & ts.SymbolFlags.Property) !== 0) return true;
+    if (isJsSourceFile(ts.getSourceFileOfNode(c.base.decl))) {
+      for (const arg of heritage.typeArguments.nodes) {
+        const field = lowerer.checker.getPropertyOfType(
+          lowerer.checker.getTypeFromTypeNode(arg),
+          name,
+        );
+        if (field && (field.flags & ts.SymbolFlags.Property) !== 0) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** An index signature of the class's instances (`static [key: string]: T`
  * describes the class value instead). */
 function isInstanceIndexSignature(member: ts.ClassElement): member is ts.IndexSignatureDeclaration {
@@ -3085,8 +3145,7 @@ export function collectClassShapeInner(
               `extending the namespace member '${t.expression.name.text}' (no class lowering)`,
             );
           }
-          if (t.typeArguments?.nodes) lowerer.unsupported("SC1090", t, "extending generic classes");
-          base = nsBase;
+          base = classHeritageBase(lowerer, nsBase, t);
           continue;
         }
         // `Common.O = class extends Common.I {}` — the base is a
@@ -3103,8 +3162,6 @@ export function collectClassShapeInner(
         if (!t.expression.questionDotToken) {
           const propBase = propertyAssignedClassInfoOf(lowerer, memberSym);
           if (propBase) {
-            if (t.typeArguments?.nodes)
-              lowerer.unsupported("SC1090", t, "extending generic classes");
             const baseDecl = propBase.decl;
             if (
               baseDecl != null &&
@@ -3117,7 +3174,7 @@ export function collectClassShapeInner(
                 `extending '${ts.getTextOfNode(t.expression)}' above the statement that assigns it (the property is still undefined when this class evaluates — Node throws here; assign the base first)`,
               );
             }
-            base = propBase;
+            base = classHeritageBase(lowerer, propBase, t);
             continue;
           }
           // The REASSIGNED spelling of the same family gets its own
@@ -3327,50 +3384,13 @@ export function collectClassShapeInner(
           return stored?.kind === "classval" ? lowerer.classes.get(stored.className) : null;
         })() ??
         null;
-      // `extends Box<number>` — a GENERIC program class as the base: the
-      // base is the concrete INSTANTIATION, resolved through the heritage
-      // type (mapType registers/reuses `Box%0`). An `any` argument — written
-      // or defaulted (`Base<P = any>` left off) — is a concrete argument:
-      // the subclass embeds a layout, and every value the checker admits
-      // where that parameter appears becomes the checked dynamic.
-      if (named?.generic) {
-        const instT = lowerer.checker.getTypeAtLocation(t);
-        const mappedBase = genericClassInstanceType(
-          lowerer,
-          named.generic.decl,
-          instT,
-          undefined,
-          true,
-        );
-        const instBase =
-          mappedBase?.kind === "object" ? lowerer.classes.get(mappedBase.className) : undefined;
-        if (!instBase || instBase.generic) {
-          lowerer.unsupported(
-            "SC1090",
-            t,
-            `extending the generic class '${t.expression.text}' without a compiled concrete instantiation (the type arguments must map — see the instantiation's own diagnostic)`,
-          );
-        }
-        base = instBase;
-        continue;
-      }
-      // A runtime-provided base's type arguments are a pure typing aid: the
-      // base is one runtime class whatever they say, as in Node (an
-      // EventEmitter's listener map, `extends EventEmitter<Events>`), so the
-      // heritage adopts the same base as the spelling without arguments. A
-      // built-in class with no base here (`extends Map<string, number>`)
-      // takes the refusal below, which names it. A program class that
-      // reaches this line with arguments still refuses: its arguments can
-      // carry a layout.
-      if (t.typeArguments?.nodes && named !== null && named.def.runtime !== true)
-        lowerer.unsupported("SC1090", t, "extending generic classes");
-      if (named?.extendsArray)
+      if (named?.extendsArray && !named.generic)
         lowerer.unsupported(
           "SC1090",
           t,
           `extending '${t.expression.text}', a class that extends Array (one level of Array subclass compiles)`,
         );
-      base = named;
+      base = named && classHeritageBase(lowerer, named, t);
       if (!base) {
         // A built-in class without a subclass layout, with or without type
         // arguments: the refusal names it and what compiles instead.

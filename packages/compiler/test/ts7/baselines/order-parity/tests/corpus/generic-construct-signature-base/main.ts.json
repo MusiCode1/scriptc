@@ -1,0 +1,8 @@
+{
+ "order": [
+  "<repo>/tests/corpus/generic-construct-signature-base/fixture.d.ts",
+  "<repo>/tests/corpus/generic-construct-signature-base/box.ts",
+  "<repo>/tests/corpus/generic-construct-signature-base/main.ts"
+ ],
+ "diags": []
+}
