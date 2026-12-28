@@ -99,3 +99,11 @@ lazy ??= new Map();
 lazy.set("lazy", 17);
 console.log(lazy.get("lazy"));
 console.log(new Map(source ?? new Map()).size);
+
+function entriesOrEmpty(map: Map<string, number> | undefined) {
+  const entries = [...(map ?? [])];
+  console.log(entries.length);
+  for (const [k, v] of entries) console.log(k, v);
+}
+entriesOrEmpty(source);
+entriesOrEmpty(missing);

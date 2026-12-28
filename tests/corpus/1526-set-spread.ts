@@ -36,3 +36,16 @@ console.log([...empty].length, ["only", ...empty].join(""));
 // Chains: dedupe-then-sort, the everyday idiom.
 const dedup = [...new Set(["b", "a", "c", "a", "b"])];
 console.log(dedup.join(""), dedup.sort((x, y) => (x < y ? -1 : 1)).join(""));
+
+let lookups = 0;
+const table = new Map<string, Set<string>>();
+table.set("first", new Set(["a", "b", "a"]));
+function lookup(key: string) { lookups++; return table.get(key); }
+for (const key of ["first", "missing"]) {
+  const values = [...(lookup(key) ?? []), "c"];
+  console.log(key, values.join(","), lookups);
+}
+function spreadNullable(set: Set<string> | null | undefined) {
+  return [...(set ?? [])].join(",");
+}
+console.log(spreadNullable(tags), spreadNullable(null), spreadNullable(undefined));

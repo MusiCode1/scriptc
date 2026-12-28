@@ -27,3 +27,13 @@ const source = [original];
 nested(source);
 console.log(original.join(","));
 nested(["text"]);
+
+// The callback can receive different tuple layouts. Their first two
+// positions agree even though the factories have different result types.
+const entries = [
+  [1, "one", () => 1],
+  [2, "two", () => "two"],
+  [3, "three", () => true],
+] as const;
+const selected = entries.filter(([id]) => id > 1).map(([id, name]) => id + "-" + name);
+console.log(selected.join(","));

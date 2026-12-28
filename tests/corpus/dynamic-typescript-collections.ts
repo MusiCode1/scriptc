@@ -38,3 +38,15 @@ function byIdentity(items: any) {
 }
 const item = { tag: "x" };
 byIdentity([NaN, NaN, -0, 0, item, item]);
+
+function checkPaths(paths: string[], service: any) {
+  console.log(paths.every(service.accept), paths.filter(service.accept).join(","), paths.some(service.accept));
+}
+const service: any = {
+  accept: (path: string, index: number, all: string[]) => {
+    console.log("called", path, index, all.length);
+    return path.startsWith("/") ? "yes" : "";
+  },
+};
+checkPaths(["/one", "two", "/three"], service);
+checkPaths([], service);

@@ -419,12 +419,15 @@ export function lowerArrayCallback(
   // as assignment to a narrower function slot does. Require a conversion
   // plan so this path never manufactures a stranded callback.
   if (fnArg.type.kind === "dyn") {
-    const signatures = lowerer.checker.getCallSignatures(lowerer.typeOf(argNode));
+    const declared = lowerer.typeOf(argNode);
+    const signatures = lowerer.checker.getCallSignatures(declared);
     const ret =
       expectedReturn ??
       (signatures[0]
         ? lowerer.mapTypeOf(lowerer.checker.getReturnTypeOfSignature(signatures[0]))
-        : null);
+        : (declared.flags & ts.TypeFlags.Any) !== 0
+          ? DYN
+          : null);
     // A checked-dynamic function whose signature answers nothing
     // (`names.forEach(console.log)`) takes every position the helper
     // passes, as the JavaScript function does: value, index and array.

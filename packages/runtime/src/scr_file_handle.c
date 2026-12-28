@@ -248,6 +248,15 @@ static bool scr_file_handle_mode_valid(double mode) {
   return true;
 }
 
+static ScrFileHandle *scr_file_handle_from_fd(int fd) {
+  ScrFileHandle *h = calloc(1, sizeof(ScrFileHandle));
+  if (!h) scr_trap("scriptc: out of memory\n");
+  h->rc = 1;
+  h->fd = fd;
+  h->refs = 1;
+  return h;
+}
+
 ScrFileHandle *scr_file_handle_open(ScrStr *path, ScrStr *flags, double mode) {
   scr_file_handle_dyn_install();
   if (!scr_file_handle_path_valid(path)) return NULL;
@@ -259,12 +268,7 @@ ScrFileHandle *scr_file_handle_open(ScrStr *path, ScrStr *flags, double mode) {
     scr_fs_throw(errno, "open", path);
     return NULL;
   }
-  ScrFileHandle *h = calloc(1, sizeof(ScrFileHandle));
-  if (!h) scr_trap("scriptc: out of memory\n");
-  h->rc = 1;
-  h->fd = fd;
-  h->refs = 1;
-  return h;
+  return scr_file_handle_from_fd(fd);
 }
 
 /* A read-only open that cannot park the event loop on a FIFO's writer and
@@ -281,12 +285,7 @@ ScrFileHandle *scr_file_handle_open_read_only_nonblocking(ScrStr *path) {
     scr_fs_throw(errno, "open", path);
     return NULL;
   }
-  ScrFileHandle *h = calloc(1, sizeof(ScrFileHandle));
-  if (!h) scr_trap("scriptc: out of memory\n");
-  h->rc = 1;
-  h->fd = fd;
-  h->refs = 1;
-  return h;
+  return scr_file_handle_from_fd(fd);
 }
 
 ScrFileHandle *scr_file_handle_retain(ScrFileHandle *h) {
@@ -544,6 +543,16 @@ ScrStats *scr_file_handle_stat(ScrFileHandle *h) {
 
 ScrPromise *scr_fsp_open(ScrStr *path, ScrStr *flags, double mode) {
   ScrFileHandle *h = scr_file_handle_open(path, flags, mode);
+  return scr_promise_settled_ref(h, &scr_file_handle_retain_v,
+                                 &scr_file_handle_release_v, NULL);
+}
+
+ScrPromise *scr_fsp_open_numeric(ScrStr *path, double flags, double mode, bool mask) {
+  scr_file_handle_dyn_install();
+  double fd = mask ? scr_fs_open_numeric(path, flags, mode)
+                   : scr_fs_open_native(path, flags, mode);
+  /* Descriptor zero is valid. Only an exception indicates a failed open. */
+  ScrFileHandle *h = scr_exc_pending() ? NULL : scr_file_handle_from_fd((int)fd);
   return scr_promise_settled_ref(h, &scr_file_handle_retain_v,
                                  &scr_file_handle_release_v, NULL);
 }

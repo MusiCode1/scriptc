@@ -145,3 +145,22 @@ console.log(
     .map((shape) => shape.size)
     .join(","),
 );
+
+// Structural compatibility can make TypeScript infer the first constructor
+// for the entire array. Each entry must keep its own identity and methods.
+class Alpha {
+  id = "a";
+  describe() { return "first " + this.id; }
+}
+class Beta {
+  id = "b";
+  describe() { return "second " + this.id; }
+}
+const structuralRegistry = { entries: [Alpha, Beta] };
+const picked = structuralRegistry.entries[1]!;
+const chosen = new picked();
+console.log(picked === Beta, chosen.id, chosen instanceof Beta);
+for (const Ctor of [...structuralRegistry.entries, Alpha]) {
+  const instance = new Ctor();
+  console.log(instance.id, instance.describe(), Ctor === Alpha);
+}

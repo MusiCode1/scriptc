@@ -17,3 +17,16 @@ function run(label: string) {
   return [1, 2].map(format).join(",");
 }
 console.log(run("a"), run("b"));
+
+// Direct calls through a chain of local generics must forward the original
+// counter and prefix once, even when the caller uses the prefix as well.
+function chain(prefix: string) {
+  let count = 0;
+  const read = <T>(value: T) => prefix + String(value) + ++count;
+  const wrap = <T>(value: T) => prefix + read(value);
+  const outer = <T>(value: T) => wrap(value);
+  return { one: () => outer(1), two: () => outer("s") };
+}
+const left = chain("A");
+const right = chain("B");
+console.log(left.one(), right.two(), left.two());

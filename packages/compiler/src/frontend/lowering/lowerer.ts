@@ -1601,13 +1601,10 @@ export interface LowererMode {
    * on the comparison pass of a program whose first pass met a refusal that
    * involves a held constructor (held-constructors.ts). */
   untypedConstructors?: boolean;
-  /** The program classes whose class values the pass holds as
-   * checked-dynamic values (TypeMapperCtx.dynamicClassValue), by
-   * declaration. lowerToIr sets it on the comparison pass of a program
-   * whose pass refused a descendant's class value, with a constructor of
-   * other parameters, in a slot of its base's class value type
-   * (Lowerer.dynamicClassValueRequests). */
-  dynamicClassValues?: ReadonlySet<ts.Node>;
+  /** Class values held as checked-dynamic values by a comparison pass.
+   * A subclass still satisfies its base's instance check. An unrelated
+   * constructor in a structurally typed array need not. */
+  dynamicClassValues?: ReadonlyMap<ts.Node, "subclass" | "structural">;
   /** End the pass where it asks for the next stream mode, because that
    * pass replaces its result outright (lowerToIrWithIslands sets this on
    * the push-down pass and on the general stream pass). */
@@ -1771,7 +1768,7 @@ const CHECK_STREAM_MODE = process.env["SCRIPTC_CHECK_STREAM_MODE"] === "1";
 
 /** The class values a pass after `pass` holds as it did
  * (LowererMode.dynamicClassValues). */
-function dynamicClassValuesOf(pass: Lowerer): { dynamicClassValues?: ReadonlySet<ts.Node> } {
+function dynamicClassValuesOf(pass: Lowerer): Pick<LowererMode, "dynamicClassValues"> {
   return pass.dynamicClassValues.size > 0 ? { dynamicClassValues: pass.dynamicClassValues } : {};
 }
 
@@ -2274,11 +2271,10 @@ function lowerToIrWithIslands(
   //     to run time, the emit runs with the constructors in checked-dynamic
   //     slots.
   //   - Class values (Lowerer.dynamicClassValueRequests): a slot of a
-  //     class's class value type refused a descendant whose constructor
-  //     takes other parameters. The emit runs with that class's values,
-  //     and its ancestors', in checked-dynamic slots, where construction
-  //     runs the constructor of the class the value holds, with the
-  //     arguments as written.
+  //     class's class value type refused a different constructor in
+  //     an array or a subclass with different parameters. The comparison
+  //     stores constructors in checked-dynamic slots and calls the held
+  //     constructor with the arguments as written.
   // A program whose errors all involve a held constructor compares that
   // representation alone first: its degraded types are not what failed. If
   // the standing pass then still fails with pushed-down types, it takes the
@@ -2299,15 +2295,15 @@ function lowerToIrWithIslands(
         result.diagnostics.length === 0 && result.runtimeFences.length === 0
           ? []
           : [...resultLowerer.dynamicClassValueRequests].filter(
-              (decl) => !classValuesCompared.has(decl),
+              ([decl]) => !classValuesCompared.has(decl),
             );
       const classValues = requested.length > 0;
       const whole = partial && (!untyped || otherErrors(result));
       if (!whole && !untyped && !classValues) return;
       if (untyped) constructorsCompared = true;
-      for (const decl of requested) classValuesCompared.add(decl);
+      for (const [decl] of requested) classValuesCompared.add(decl);
       const dynamicClassValues = classValues
-        ? new Set([...resultLowerer.dynamicClassValues, ...requested])
+        ? new Map([...resultLowerer.dynamicClassValues, ...requested])
         : resultLowerer.dynamicClassValues;
       const pass = new Lowerer(program, entry, moduleOrder, {
         facts,
@@ -8169,12 +8165,15 @@ export class Lowerer {
   /** LowererMode.untypedConstructors. */
   readonly untypedConstructors: boolean;
   /** LowererMode.dynamicClassValues. */
-  readonly dynamicClassValues: ReadonlySet<ts.Node>;
-  /** The class declarations whose class values a slot refused to hold a
-   * descendant's because the descendant's constructor takes other
-   * arguments (requireExactShape), with their ancestors: the classes a
-   * comparison pass holds as checked-dynamic values. */
-  readonly dynamicClassValueRequests = new Set<ts.Node>();
+  readonly dynamicClassValues: NonNullable<LowererMode["dynamicClassValues"]>;
+  readonly dynamicClassValueRequests = new Map<ts.Node, "subclass" | "structural">();
+
+  holdsMixedConstructors(className: string): boolean {
+    if (this.dynamicClassValues.size === 0) return false;
+    const decl = this.classes.get(className)?.decl;
+    return !!decl && this.dynamicClassValues.get(decl) === "structural";
+  }
+
   /** The program writes a primitive constructor as a value, decided before
    * any body lowers (programHoldsConstructorValue). A diagnostic is marked
    * heldConstructor only where lowering meets such a value's function type;
@@ -8769,7 +8768,7 @@ export class Lowerer {
     this.priorRetriedSymbols = mode.retriedSymbols ?? new Set();
     this.wholeSlotDegradation = mode.wholeSlotDegradation ?? false;
     this.untypedConstructors = mode.untypedConstructors ?? false;
-    this.dynamicClassValues = mode.dynamicClassValues ?? new Set();
+    this.dynamicClassValues = mode.dynamicClassValues ?? new Map();
     this.abortOnStreamFlags = mode.abortOnStreamFlags === true;
     this.shards = mode.shards ?? 1;
     this.reuseOwn = mode.reuseOwn ?? null;
@@ -21414,14 +21413,27 @@ export class Lowerer {
             info.decl !== null &&
             !info.def.runtime &&
             !info.generic &&
-            info.genericInstance === undefined
+            info.genericInstance === undefined &&
+            !this.dynamicClassValueRequests.has(info.decl)
           )
-            this.dynamicClassValueRequests.add(info.decl);
+            this.dynamicClassValueRequests.set(info.decl, "subclass");
         this.unsupported(
           "SC1090",
           node,
           `class values whose constructor signatures differ ('${this.fmt(actual)}' into a '${this.fmt(expected)}' slot: construction through the slot completes against the base signature, which '${sub.def.jsName ?? actual.className}' does not share — declare matching constructor parameters)`,
         );
+      }
+      // TypeScript can infer the first constructor as the element type
+      // even when a sibling class has a different runtime identity.
+      if (
+        sub &&
+        sup?.decl &&
+        !sup.def.runtime &&
+        !sup.generic &&
+        !sup.genericInstance &&
+        ts.isArrayLiteralExpression(node.parent)
+      ) {
+        this.dynamicClassValueRequests.set(sup.decl, "structural");
       }
       this.unsupported(
         "SC1090",
@@ -21964,6 +21976,19 @@ export class Lowerer {
     // so the two crossings can never disagree about what converts;
     // everything else keeps requireExactShape's SC1100 fence.
     if (expr.type.kind === "dyn" && expected.kind !== "dyn") {
+      // A checked class test would reject a structurally compatible
+      // instance from another hierarchy. Keep a compile-time refusal
+      // when a consumer requires this particular native class layout.
+      if (expected.kind === "object" && this.holdsMixedConstructors(expected.className)) {
+        this.pushDiag(
+          unsupportedDiag(
+            "SC1090",
+            expr.loc,
+            `using a mixed constructor's result as a native '${this.fmt(expected)}' instance`,
+          ),
+        );
+        throw new PoisonError();
+      }
       noteUntypedStreamFlow(this, expected);
       // `[EventEmitter]` in JavaScript builds an untyped array of the
       // untyped constructor, which a typed array of the class cannot

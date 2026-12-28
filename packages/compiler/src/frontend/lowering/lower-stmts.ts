@@ -193,6 +193,7 @@ import {
   lowerSafeIndexRead,
 } from "./array-values.js";
 import {
+  lowerGeneratorPattern,
   lowerForAwaitGenerator,
   lowerForOfGenerator,
   lowerYieldStarStatement,
@@ -372,6 +373,7 @@ import {
   lowerServerCloseOverrideAssignment,
 } from "./lower-server.js";
 import { lowerUrlAssignment } from "./builtins/url.js";
+import { statsFieldRead } from "./builtins/properties.js";
 import { isFspGlobCall, lowerFspGlobForAwait } from "./builtins/fs-glob.js";
 import { isTimersPromisesIntervalCall } from "./builtins/timers.js";
 import {
@@ -4284,6 +4286,10 @@ export function matchGroupsPatternSource(
   };
 }
 
+function tupleArm(lowerer: Lowerer, arm: IrType): boolean {
+  return arm.kind === "record" && lowerer.shapes.get(arm.shapeId)?.tuple === true;
+}
+
 /** One pattern level: emits a declaration (or global assignment) per
  * bound name, recursing through hidden temps for nested patterns. */
 export function lowerBindingPattern(
@@ -4330,15 +4336,16 @@ export function lowerBindingPattern(
   }
   if (ts.isArrayBindingPattern(pattern)) {
     lowerer.fenceStaticHeadersIteration(pattern);
+    if (srcType.kind === "generator") {
+      lowerGeneratorPattern(lowerer, pattern, srcRef, srcType, isLet, out);
+      return;
+    }
     if (
       srcType.kind === "union" &&
       lowerer.unions
         .get(srcType.unionId)
         ?.arms.every(
-          (arm) =>
-            arm.kind === "array" ||
-            arm.kind === "string" ||
-            (arm.kind === "record" && lowerer.shapes.get(arm.shapeId)?.tuple === true),
+          (arm) => arm.kind === "array" || arm.kind === "string" || tupleArm(lowerer, arm),
         ) &&
       lowerer.unions.get(srcType.unionId)!.arms.some((arm) => arm.kind !== "string")
     ) {
@@ -5146,6 +5153,19 @@ export function lowerBindingPattern(
     lowerUrlObjectPattern(lowerer, pattern, srcRef, isLet, out);
     return;
   }
+  if (srcType.kind === "stats" || srcType.kind === "bigintStats") {
+    for (const el of pattern.elements.nodes) {
+      if (!el.name) continue;
+      if (el.dotDotDotToken) lowerer.unsupported("SC1031", el, "rest bindings over file stats");
+      const prop = el.propertyName ?? el.name;
+      const name = ts.isBindingPattern(prop) ? null : patternKeyNameOf(lowerer, prop);
+      const value = name === null ? null : statsFieldRead(srcType.kind, name, srcRef(), locOf(el));
+      if (!value) lowerer.unsupported("SC1031", el, "bindings other than file stats data fields");
+      // All fields on a native Stats snapshot are present, including zero.
+      lowerer.bindPatternTarget(el.name, value, isLet, out);
+    }
+    return;
+  }
   if (
     srcType.kind === "union" &&
     !isJsSourceFile(ts.getSourceFileOfNode(pattern)) &&
@@ -5430,7 +5450,10 @@ function patternSourceValue(
     present.length === arms.length ||
     (present.length > 1 &&
       !(arrayPattern
-        ? present.every((arm) => arm.kind === "array")
+        ? // Retag only homogeneous layouts. A tuple mixed with an empty
+          // array can carry a different element layout at runtime.
+          present.every((arm) => arm.kind === "array") ||
+          present.every((arm) => tupleArm(lowerer, arm))
         : present.every((arm) => arm.kind === "record" || arm.kind === "object")))
   )
     return value;
@@ -8628,6 +8651,7 @@ export function lowerVarDecl(
     )
       g.type = DYN;
     g.type = inferredOptionalRecordType(lowerer, decl, g.type, raw.type);
+    if (!isLet && keepMixedInstance(lowerer, decl, raw.type, g.type)) g.type = DYN;
     // A module const keeps its initializer's record or array layout, as a
     // function's const does (keepsInitializerLayout). An annotated module
     // binding keeps it when the annotation admits only values that layout
@@ -9389,6 +9413,7 @@ export function lowerVarDecl(
   }
   if (!type) lowerer.badType(decl.name, lowerer.typeOf(decl.name));
   let settledType: IrType = type;
+  if (!isLet && keepMixedInstance(lowerer, decl, init.type, settledType)) settledType = DYN;
   if (
     !isLet &&
     isJsSourceFile(ts.getSourceFileOfNode(decl)) &&
@@ -9728,6 +9753,25 @@ function webcryptoAliasEffectBase(lowerer: Lowerer, init: ts.Expression): ts.Exp
     }
     return ts.isIdentifier(probe) ? null : base;
   }
+}
+
+/** An inferred instance keeps the constructor selected at runtime. Both
+ * module bindings and locals would otherwise check against the first class. */
+function keepMixedInstance(
+  lowerer: Lowerer,
+  decl: ts.VariableDeclaration,
+  actual: IrType,
+  declared: IrType,
+): boolean {
+  return (
+    actual.kind === "dyn" &&
+    declared.kind === "object" &&
+    lowerer.holdsMixedConstructors(declared.className) &&
+    !decl.type &&
+    !hasJsTypeAnnotation(decl) &&
+    decl.initializer !== undefined &&
+    ts.isNewExpression(decl.initializer)
+  );
 }
 
 function jsCollectionKeepsLayout(

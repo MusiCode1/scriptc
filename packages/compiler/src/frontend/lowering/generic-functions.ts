@@ -4256,6 +4256,20 @@ function enclosingFrameCaptures(
           // throw on. Declared before, the copy is always the initialized
           // value: reaching the binding's own declaration ran it.
           if (d.pos > decl.pos) frameFence();
+          // A direct call to another specialized local has no function
+          // object to capture. Its caller forwards the same outer bindings,
+          // including the boxes shared by calls that write to them.
+          if (ts.isCallExpression(n.parent) && n.parent.expression === n) {
+            const callee = lowerer.genericFnsBySymbol.get(s);
+            if (callee?.functionScoped && callee.bindingDecl === d) {
+              for (const capture of callee.captures ?? []) {
+                if (seen.has(capture.symbol)) continue;
+                captures.push(capture);
+                seen.add(capture.symbol);
+              }
+              break;
+            }
+          }
           // The declaration's own identifier (a binding element's for a
           // destructured name): lowering it resolves the SYMBOL, so the
           // instance body reads the parameter we declare for it.

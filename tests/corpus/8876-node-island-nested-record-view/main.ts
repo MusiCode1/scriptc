@@ -123,3 +123,11 @@ const back = keep(mine);
 bumpKept();
 console.log(back === mine, mineInner.n, mine.inner.n, Object.keys(mine.byName).join(","), mine.byName.b?.n);
 console.log(mine.either, mine.label(), walk(mine.chain), await mine.later, (await mine.job).n);
+
+// A sibling may have no native array representation. Only the selected
+// scalar crosses, and the optional list can still be tested in place.
+interface WithList {
+  n: number;
+  list?: number[];
+}
+console.log(make<WithList>().n, typeof make<WithList>().list);

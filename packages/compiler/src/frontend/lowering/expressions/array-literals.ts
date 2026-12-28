@@ -33,7 +33,10 @@ import { npmStaticPackageOfPath } from "../../npm-static.js";
 import { tryLowerExpression } from "./try-lower-expression.js";
 import { maybePromiseUnionOf } from "../maybe-promise.js";
 import { lowerTernary } from "./narrowing.js";
-import { lowerCollectionSpread } from "../containers/collection-methods.js";
+import {
+  lowerCollectionSpread,
+  spreadOptionalCollection,
+} from "../containers/collection-methods.js";
 import { strCharsCall } from "../containers/array-construction.js";
 import { generatorDrain } from "../iterator-adapters.js";
 import { isMimeParamsIterable } from "../builtins/mime.js";
@@ -795,7 +798,7 @@ export function lowerArrayLiteral(
         ? lowerTernary(lowerer, srcNode, type)
         : ts.isArrayLiteralExpression(srcNode)
           ? lowerer.lowerArrayLiteral(srcNode, type)
-          : lowerer.lowerExpr(el.expression);
+          : (spreadOptionalCollection(lowerer, srcNode) ?? lowerer.lowerExpr(el.expression));
       src = lowerCollectionSpread(lowerer, src, el.expression) ?? src;
       // `[...new SymbolIterator]`: a CLASS ITERABLE drains through its
       // own protocol into a fresh element array (classIteratorDrainCall

@@ -476,6 +476,7 @@ export function lowerCollectionSpread(
   lowerer: Lowerer,
   source: IrExpr,
   node: ts.Expression,
+  emptyOnNullish = false,
 ): IrExpr | null {
   if (source.type.kind === "map") return mapEntriesArray(lowerer, source);
   if (source.type.kind === "set")
@@ -533,13 +534,35 @@ export function lowerCollectionSpread(
         loc,
       },
       then: entries,
-      else_: nodeThrowExpr(1, "", `${ts.getTextOfNode(node)} is not iterable`, entries.type, loc),
+      else_: emptyOnNullish
+        ? { kind: "arrayLit", elems: [], type: entries.type, loc }
+        : nodeThrowExpr(1, "", `${ts.getTextOfNode(node)} is not iterable`, entries.type, loc),
       type: entries.type,
       loc,
     },
     type: entries.type,
     loc,
   };
+}
+
+/** In `[...(lookup() ?? [])]` the empty array contributes no entries.
+ * Test the saved collection itself before the fallback's inferred element
+ * type can turn the source into a union of unrelated layouts. */
+export function spreadOptionalCollection(lowerer: Lowerer, node: ts.Expression): IrExpr | null {
+  if (
+    !ts.isBinaryExpression(node) ||
+    node.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken ||
+    !ts.isArrayLiteralExpression(node.right) ||
+    node.right.elements.nodes.length !== 0
+  )
+    return null;
+  const type = lowerer.mapTypeOf(lowerer.typeOf(node.left));
+  if (
+    !unitArmedCollectionArm(lowerer, type, "set") &&
+    !unitArmedCollectionArm(lowerer, type, "map")
+  )
+    return null;
+  return lowerCollectionSpread(lowerer, lowerer.lowerExpr(node.left), node, true);
 }
 
 /** `m.forEach(fn)` desugars to a direct call of a synthetic module

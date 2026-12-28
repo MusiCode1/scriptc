@@ -1,0 +1,6 @@
+{
+ "order": [
+  "<repo>/tests/corpus/fs-numeric-open-stats.ts"
+ ],
+ "diags": []
+}

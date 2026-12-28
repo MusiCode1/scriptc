@@ -1,4 +1,6 @@
-import { dynUndefinedExpr } from "../../ir/build.js";
+import { boolLit, dynUndefinedExpr, varRef } from "../../ir/build.js";
+import { arrayValueType } from "./array-values.js";
+import { omittedArgFor } from "./call-arguments.js";
 import { InternalCompilerError } from "../../errors.js";
 /* Generator lowering: yield / yield* expressions, the consumer surface
  * (.next/.return/.throw → genResume), and the for-of-over-generator
@@ -385,6 +387,67 @@ export function genStep(gen: IrExpr, loc: SrcLoc): IrExpr {
 }
 export function genValue(gen: IrExpr & { type: GenType }, loc: SrcLoc): IrExpr {
   return { kind: "genResume", mode: "value", gen, arg: null, type: gen.type.yieldT, loc };
+}
+
+/** A fixed prefix consumes one step per position, including holes. Completion
+ * supplies undefined for every remaining name, never the generator's return
+ * value. Restrict this path to plain bindings with no intervening user code. */
+export function lowerGeneratorPattern(
+  lowerer: Lowerer,
+  pattern: ts.ArrayBindingPattern,
+  srcRef: () => IrExpr,
+  gen: GenType,
+  isLet: boolean,
+  out: IrStmt[],
+): void {
+  const loc = locOf(pattern);
+  if (!stepDrivable(gen)) lowerer.unsupported("SC1031", pattern, "destructuring this generator");
+  const element = arrayValueType(lowerer, gen.yieldT);
+  const done = lowerer.declareHiddenLocal("%done", BOOL, true);
+  const finished = () => varRef(done.id, BOOL, loc);
+  out.push({ kind: "varDecl", localId: done.id, init: boolLit(false, loc), loc });
+  for (const el of pattern.elements.nodes) {
+    out.push({
+      kind: "if",
+      cond: finished(),
+      then: [],
+      else_: [{ kind: "assign", localId: done.id, value: genStep(srcRef(), loc), loc }],
+      loc,
+    });
+    if (ts.isOmittedExpression(el) || !el.name) continue;
+    if (el.initializer || el.dotDotDotToken || !ts.isIdentifier(el.name)) {
+      lowerer.unsupported("SC1031", el, "defaults, rest or nested bindings over generators");
+    }
+    const missing = omittedArgFor(lowerer, element, loc);
+    if (!missing) lowerer.unsupported("SC1031", el, "generator bindings without an undefined arm");
+    const value = genValue({ ...srcRef(), type: gen }, loc);
+    lowerer.bindPatternTarget(
+      el.name,
+      {
+        kind: "ternary",
+        cond: finished(),
+        then: missing,
+        else_: lowerer.coerceToExpected(value, element),
+        type: element,
+        loc,
+      },
+      isLet,
+      out,
+    );
+  }
+  out.push({
+    kind: "if",
+    cond: finished(),
+    then: [],
+    else_: [
+      {
+        kind: "exprStmt",
+        expr: { kind: "genResume", mode: "close", gen: srcRef(), arg: null, type: VOID, loc },
+        loc,
+      },
+    ],
+    loc,
+  });
 }
 
 export function generatorLoopBinding(

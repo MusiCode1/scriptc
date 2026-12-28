@@ -13,13 +13,13 @@ import {
   DATE_T,
   DIR_T,
   MKDTEMPRESULT_T,
-  DYN,
   F64,
   FILEHANDLE_T,
   type IrExpr,
   type IrLibFn,
   type IrStmt,
   type IrType,
+  type SrcLoc,
   NULL_T,
   STRING,
   VOID,
@@ -27,16 +27,9 @@ import {
 import { storedTextCodecClassOf } from "./text-codecs.js";
 import { DIR_MEMBERS, DIR_METHODS } from "./filesystem.js";
 
-/** The property-read extensions this spoke owns, tried BEFORE the
- * lower-exprs intrinsic-property fallback (the lowerer's wrapper chains
- * them): the widened numeric Stats snapshot and SpawnSyncReturns.signal
- * (the termination signal's name as the call site's `Signals | null` union
- * — null for a normal exit or spawn failure; a timeout kill reports its
- * killSignal, Node's shape). Null for everything else, so the ordinary
- * chain (and its fences) keeps going. */
-
 /** Stats data members: each reads the snapshot (scr_stats_*). */
 const STATS_FIELDS: Record<string, IrLibFn> = {
+  size: "stats.size",
   dev: "stats.dev",
   mode: "stats.mode",
   nlink: "stats.nlink",
@@ -73,22 +66,18 @@ const BIGINT_STATS_FIELDS: Record<string, IrLibFn> = {
   ...NANOSECOND_FIELDS,
 };
 
-/** A Stats/BigIntStats member read off a checked-dynamic value. The stat
- * calls' run-time options ladder answers Node's object, whose member table
- * (number or bigint) only the `bigint` option read at the call knows, so
- * the member reads off the object at run time — `typeof stats.size` answers
- * "bigint" for a BigIntStats the call chose. */
-function statsDynMember(expr: ts.PropertyAccessExpression, receiver: IrExpr, name: string): IrExpr {
-  const loc = locOf(expr);
-  return {
-    kind: "dynKeyGet",
-    key: { kind: "strLit", value: name, type: STRING, loc },
-    ...(expr.questionDotToken ? { optional: true as const } : {}),
-    value: receiver,
-    type: DYN,
-    loc,
-  };
+export function statsFieldRead(
+  kind: "stats" | "bigintStats",
+  name: string,
+  receiver: IrExpr,
+  loc: SrcLoc,
+): IrExpr | null {
+  const fields = kind === "stats" ? STATS_FIELDS : BIGINT_STATS_FIELDS;
+  if (!Object.hasOwn(fields, name)) return null;
+  const type = DATE_FIELDS.has(name) ? DATE_T : kind === "bigintStats" ? BIGINT_T : F64;
+  return { kind: "libCall", fn: fields[name]!, args: [receiver], type, loc };
 }
+
 export function lowerBuiltinExtraProperty(
   lowerer: Lowerer,
   expr: ts.PropertyAccessExpression,
@@ -481,18 +470,6 @@ export function lowerBuiltinExtraProperty(
       'write(string | Uint8Array), end(), destroy(), writable, and on/once("drain" | "finish" | "error", cb) are supported',
       lowerer.checker.getSymbolAtLocation(expr.name),
     );
-  }
-  const statsFields =
-    kind === "stats" ? STATS_FIELDS : kind === "bigintStats" ? BIGINT_STATS_FIELDS : undefined;
-  if (statsFields !== undefined && Object.hasOwn(statsFields, name)) {
-    const receiver = lowerer.lowerExpr(expr.expression);
-    if (receiver.type.kind === "dyn") return statsDynMember(expr, receiver, name);
-    const fn = statsFields[name]!;
-    // The Date fields are the millisecond value rounded, as Node's
-    // dateFromMs builds them; every other Stats number is a bigint on
-    // BigIntStats.
-    const type = DATE_FIELDS.has(name) ? DATE_T : kind === "bigintStats" ? BIGINT_T : F64;
-    return { kind: "libCall", fn, args: [receiver], type, loc };
   }
   if (kind === "spawnRes" && name === "signal") {
     const receiver = lowerer.lowerExpr(expr.expression);

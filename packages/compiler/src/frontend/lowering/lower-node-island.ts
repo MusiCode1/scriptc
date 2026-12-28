@@ -23,6 +23,7 @@ import * as ts from "../ts7/adapter.js";
 import { fileWritesBinding } from "../binding-writes.js";
 import { withoutParenthesesTypeWrappers } from "../outer-expressions.js";
 import { isJsSourceFile, isNodeEsmFile, locOf } from "../program.js";
+import { isWriteTarget } from "./binding-analysis.js";
 import { extendsElementOf } from "../heritage-elements.js";
 import { isRelativeSpecifier } from "../workspace-registry.js";
 import type { NodeApiMember } from "../node-api-import.js";
@@ -1285,6 +1286,17 @@ function primitiveOperand(lowerer: Lowerer, node: ts.Expression): boolean {
  * The crossing is where the island value takes the program's type, so that
  * is where the member is named. */
 function refuseUnreceivableMember(lowerer: Lowerer, type: ts.Type, node: ts.Expression): void {
+  // An immediate scalar read or test never exposes the view or converts a
+  // sibling. A stored or passed view must support every declared read.
+  const access = node.parent;
+  if (
+    ts.isPropertyAccessExpression(access) &&
+    access.expression === node &&
+    ts.isIdentifier(access.name) &&
+    !isWriteTarget(access) &&
+    (primitiveOperand(lowerer, access) || onlyTested(lowerer, access))
+  )
+    return;
   const found = unreceivableMember(lowerer, type, "", new Set());
   if (found === null) return;
   boundaryFail(

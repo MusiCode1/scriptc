@@ -40,6 +40,7 @@ import {
 } from "../builtin-namespaces.js";
 import { staticallySelected } from "../static-typeof.js";
 import { builtinMemberMayBeWritten, builtinObjectOf } from "../builtin-member-writes.js";
+import { statsFieldRead } from "../builtins/properties.js";
 import { lowerWebStreamClassRead } from "../builtins/web-streams-dyn.js";
 import * as ts from "../../ts7/adapter.js";
 import {
@@ -103,7 +104,6 @@ import {
   isParseArgsDynTypeName,
 } from "../../type-mapper.js";
 import {
-  BIGINT_T,
   BOOL,
   BYTES_U8,
   DYN,
@@ -4014,15 +4014,8 @@ export function lowerIntrinsicProperty(
         loc: locOf(expr),
       };
     }
-    if (name === "size") {
-      return {
-        kind: "libCall",
-        fn: bigintStats ? "bigstats.size" : "stats.size",
-        args: [receiver],
-        type: bigintStats ? BIGINT_T : F64,
-        loc: locOf(expr),
-      };
-    }
+    const field = statsFieldRead(kind, name, receiver, locOf(expr));
+    if (field) return field;
     if (Object.hasOwn(STATS_TYPE_TESTS, name)) {
       lowerer.unsupported(
         "SC1090",
@@ -6540,7 +6533,8 @@ export function classFieldTarget(
   const represented = saved ?? lowerer.lowerExpr(receiverNode);
   if (
     represented.type.kind === "dyn" &&
-    isJsSourceFile(ts.getSourceFileOfNode(receiverNode)) &&
+    (isJsSourceFile(ts.getSourceFileOfNode(receiverNode)) ||
+      lowerer.holdsMixedConstructors(receiverType.className)) &&
     !fieldName.startsWith("#")
   ) {
     return { container: "dynamic", obj: represented, field: fieldName, fieldType: DYN };

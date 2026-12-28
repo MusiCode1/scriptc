@@ -482,7 +482,7 @@ export function lowerFsDescriptorSyncCall(
   return { kind: "libCall", fn, args: dynArgs, type: VOID, loc };
 }
 
-// fs/promises.open(path[, flags[, mode]]) — string flags and numeric
+// fs/promises.open(path[, flags[, mode]]) — string or numeric flags and numeric
 // creation mode, with Node's "r"/0o666 defaults. The runtime wraps
 // the descriptor in a shared FileHandle and settles/rejects exactly
 // like the existing fs/promises operations.
@@ -499,22 +499,29 @@ export function lowerFsPromisesOpenCall(
     lowerer.noLowering(
       `fs.promises.open with ${expr.arguments.nodes.length} arguments`,
       expr,
-      "use open(path[, stringFlags[, numericMode]])",
+      "use open(path[, flags[, numericMode]])",
     );
   }
   const path = lowerFsPath(lowerer, expr.arguments.nodes[0]!);
   const defaultFlags: IrExpr = { kind: "strLit", value: "r", type: STRING, loc };
   const defaultMode: IrExpr = { kind: "numLit", value: 0o666, type: F64, loc };
-  const flags = expr.arguments.nodes[1]
-    ? lowerBuiltinOptionalDefault(lowerer, expr.arguments.nodes[1]!, STRING, defaultFlags)
-    : defaultFlags;
+  const flagNode = expr.arguments.nodes[1];
+  const numeric = flagNode && fsArgKind(lowerer, flagNode) === "number";
+  const mask = numeric ? inlineFlagsMask(lowerer, flagNode) : null;
+  const flags = numeric
+    ? mask === null
+      ? lowerer.lowerExprExpecting(flagNode, F64)
+      : numLit(mask, loc)
+    : flagNode
+      ? lowerBuiltinOptionalDefault(lowerer, flagNode, STRING, defaultFlags)
+      : defaultFlags;
   const mode = expr.arguments.nodes[2]
     ? lowerBuiltinOptionalDefault(lowerer, expr.arguments.nodes[2]!, F64, defaultMode)
     : defaultMode;
   return {
     kind: "libCall",
-    fn: "fsp.open",
-    args: [path, flags, mode],
+    fn: numeric ? "fsp.openNumeric" : "fsp.open",
+    args: numeric ? [path, flags, mode, boolLit(mask !== null, loc)] : [path, flags, mode],
     type: { kind: "promise", inner: FILEHANDLE_T },
     loc,
   };

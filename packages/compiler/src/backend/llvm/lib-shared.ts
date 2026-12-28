@@ -1371,6 +1371,7 @@ export const LIB_FN_SYMS: Record<string, string> = {
   "dir.dispose": "scr_dir_dispose",
   "dir.asyncDispose": "scr_dir_async_dispose",
   "fsp.open": "scr_fsp_open",
+  "fsp.openNumeric": "scr_fsp_open_numeric",
   "fileHandle.fd": "scr_file_handle_fd",
   "fileHandle.close": "scr_file_handle_close_promise",
   "fileHandle.sync": "scr_file_handle_sync_promise",

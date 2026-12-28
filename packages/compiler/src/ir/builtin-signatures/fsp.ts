@@ -175,4 +175,8 @@ export const fspSignatures = defineLibFnSignatures({
     argTypes: [STRING, STRING, F64],
     result: { kind: "promise", inner: FILEHANDLE_T },
   },
+  "fsp.openNumeric": {
+    argTypes: [STRING, F64, F64, BOOL],
+    result: { kind: "promise", inner: FILEHANDLE_T },
+  },
 });
