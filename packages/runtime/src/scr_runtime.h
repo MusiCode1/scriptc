@@ -38,9 +38,14 @@
 #include "scr_closure.h"
 #include "scr_ffi.h"
 #include "scr_union.h"
+/* Native i64/u64 payload accessors and formatting, linked only by a module
+ * that declares the `ints` capability (scr_ints.c). */
+#include "scr_ints.h"
 #include "scr_events_emitter.h"
 #include "scr_stream.h"
 #include "scr_exception.h"
+/* Captured stack frames for producer entry wrappers (scr_traceback.c). */
+#include "scr_traceback.h"
 #include "scr_lib.h"
 #include "scr_dc.h"
 #include "scr_child.h"
@@ -52,6 +57,10 @@
 #include "scr_bigint.h"
 #include "scr_os.h"
 #include "scr_dyn.h"
+/* Proxy trap installation for the emitted Proxy path (scr_dyn_proxy_ops.c). */
+#include "scr_dyn_proxy_ops.h"
+/* process.dlopen and the Node-API addon host it compiles in (scr_napi.c). */
+#include "scr_napi.h"
 #include "scr_cluster.h"
 #include "scr_fs_exists_dyn.h"
 #include "scr_module_cache.h"
@@ -74,6 +83,9 @@
 #include "scr_readline.h"
 #include "scr_generator.h"
 #include "scr_number.h"
+/* Decimal digit forms for float formatting (scr_float_digits.c), linked only
+ * by a program that formats floats through them. */
+#include "scr_float_digits.h"
 #include "scr_bytes.h"
 #include "scr_inspect.h"
 #include "scr_zlib.h"

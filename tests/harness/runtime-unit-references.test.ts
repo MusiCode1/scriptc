@@ -63,28 +63,24 @@ const available =
  * `(the program)` is a symbol the compiler emits into the program's own
  * object. */
 const KNOWN_REFERENCES: Readonly<Record<string, readonly string[]>> = {
-  // process.listeners/listenerCount/removeAllListeners for the process
-  // event registries only run through the PROCESS_EVENT lib fns, which
-  // select the events unit with them (scr_async_dyn.c's other callers stay
-  // in the checked-dynamic async unit).
+  "scr_builtin_values.c -> scr_symbol.c": ["scr_dyn_new_symbol", "scr_sym_new", "scr_sym_release"],
+  "scr_dyn_builtin_stream.c -> scr_stream_dyn.c": ["scr_stream_dyn_native"],
+  // process.listenerCount, process.listeners and process.removeAllListeners
+  // read and clear the process event registries in scr_events.c. Every call
+  // that reaches them selects the events unit with them (the PROCESS_EVENT
+  // lib fns), so the only references left in a program that links the async
+  // unit for another reason are in sections the linker drops; COFF keeps
+  // them, which executable-features.ts answers by linking the events unit.
   "scr_async_dyn.c -> scr_events.c": [
     "scr_process_events_listener_count",
     "scr_process_events_listeners",
     "scr_process_events_remove_all",
     "scr_process_events_remove_everything",
   ],
-  "scr_builtin_values.c -> scr_symbol.c": ["scr_dyn_new_symbol", "scr_sym_new", "scr_sym_release"],
-  "scr_dyn_builtin_stream.c -> scr_stream_dyn.c": ["scr_stream_dyn_native"],
-  "scr_dyn_handle_props.c -> scr_async_dyn.c": ["scr_dyn_promise_resolve"],
   // sqlite.backup is the only function of the unit that mints a promise
   // (scr_dyn_new_promise). Its section is dropped from every program that
   // does not call backup, and a program that does selects dynAsync with it.
   "scr_sqlite.c -> scr_async_dyn.c": ["scr_dyn_new_promise"],
-  "scr_dyn_handle_props.c -> scr_dyn_invoke.c": [
-    "scr_dyn_define_props",
-    "scr_dyn_define_props_pending",
-    "scr_dyn_inherited_read",
-  ],
   // DEP0182 is queued from setAuthTag; crypto.cipherNew and
   // crypto.cipherSetAuthTag select dynAsync with it, and no other cipher
   // call reaches the deferred tick's section.
@@ -127,7 +123,6 @@ const KNOWN_REFERENCES: Readonly<Record<string, readonly string[]>> = {
     "scr_tls_srv_opts_walk",
   ],
   "scr_js_wrapper.c -> scr_dyn_invoke.c": ["scr_dyn_object_tag_of"],
-  "scr_json.c -> scr_dyn_invoke.c": ["scr_dyn_inherited_read"],
   // crypto.fipsGet reports DEP0093 through scr_emit_warning; every call
   // that reaches it (the deprecated crypto.fips read) selects the
   // dyn-async unit as well.

@@ -2,7 +2,14 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
-import { driverFindsLld, inputsWithoutLld, lldLinkerArgs, resolvedLldFile } from "./lld.js";
+import {
+  driverFindsLld,
+  inputsWithoutLld,
+  lldFallbackWarning,
+  lldLayoutFailure,
+  lldLinkerArgs,
+  resolvedLldFile,
+} from "./lld.js";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -59,8 +66,37 @@ test.skipIf(process.platform === "win32")(
     expect(lldLinkerArgs("darwin", clang, env)).toEqual([]);
     expect(lldLinkerArgs("windows", clang, env)).toEqual([]);
     expect(lldLinkerArgs("linux", clang, { ...env, SCRIPTC_LINKER: clang })).toEqual([]);
+    // A distribution's own ld.lld runs by path, from the argument or from
+    // SCRIPTC_LLD.
+    const bundled = tool(join(f.other, "distribution-ld.lld"));
+    expect(lldLinkerArgs("linux", clang, env, bundled)).toEqual([`-fuse-ld=${bundled}`]);
+    expect(lldLinkerArgs("linux", clang, { ...env, SCRIPTC_LLD: bundled })).toEqual([
+      `-fuse-ld=${bundled}`,
+    ]);
+    expect(lldLinkerArgs("linux", clang, { ...env, SCRIPTC_LINKER: clang }, bundled)).toEqual([]);
   },
 );
+
+test("the fallback warning names the failure and the fix", () => {
+  expect(lldFallbackWarning("ld.lld failed (cannot open libxml2.so.2)")).toBe(
+    "scriptc: warning: ld.lld failed (cannot open libxml2.so.2); linking with the driver's default linker makes the executable much larger (install lld or set SCRIPTC_LINKER)\n",
+  );
+});
+
+test("a link that carries the profile's layout cannot fall back to another linker", () => {
+  // Without a layout a failed lld keeps the ordinary fallback and its warning;
+  // with one the link stops, because the fallback's own order would no longer
+  // match the profile and the profile check would blame the wrong failure.
+  expect(lldLayoutFailure("embedded ld.lld failed (cannot open libxml2.so.2)", false)).toBeNull();
+  const message = lldLayoutFailure(
+    "embedded ld.lld failed (unsupported linker arg: --symbol-ordering-file)",
+    true,
+  );
+  expect(message).toContain("unsupported linker arg: --symbol-ordering-file");
+  expect(message).toContain("function layout");
+  expect(message).toContain("SCRIPTC_NATIVE_PROFILE_USE");
+  expect(message).not.toContain("warning:");
+});
 
 test("glibc links without lld leave out the glibc math unit", () => {
   const inputs = ["/pack/scr_lib.o", "/pack/scr_glibc_math.o", "/tmp/program.o"];

@@ -571,8 +571,10 @@ test("type claims list the checked conversions that trust an unverified type", a
       declaredType: "Date",
     },
   });
-  // `readEntry` converts inside a try whose handler ignores the error.
-  expect(claims[1]!.swallowed?.map((s) => s.line)).toEqual([52]);
+  // `readEntry` converts inside a try whose handler ignores the error, and a
+  // record cast of parsed data is adopted where it does not fit the type
+  // instead of throwing, so the conversions at 14 and 15 fail unseen too.
+  expect(claims[1]!.swallowed?.map((s) => s.line)).toEqual([52, 14, 15]);
   expect(claims[2]!.fix).toContain("scriptc types patch tc-island Session.ttl '<type>'");
   expect(claims[4]).toMatchObject({ callbacks: 1, claimed: ["(string, number) => void"] });
   expect(claims[8]).toMatchObject({ binding: { name: "value", line: 61 } });
@@ -1578,11 +1580,16 @@ test("Node island policy from the command line: native, forced, off", () => {
       d.loc.file.includes("ni-typed"),
     ),
   ).toEqual([]);
-  expect(forced.violations.map((v) => v.code)).toEqual(["SC8003"]);
+  // ni-eval's only reason is code generated from strings, which compiles
+  // natively and throws where Node compiles it (SC6010): a native mark builds
+  // it rather than failing it as outside the native subset.
+  expect(forced.violations).toEqual([]);
   expect(forced.unknownPackages).toEqual(["not-a-dependency"]);
   const off = analyze(entry, { nodeIslands: { mode: "off" } }).coverage;
   expect(off.nodeIslands!.islands).toEqual([]);
-  expect(off.nodeIslands!.violations.map((v) => v.code)).toEqual(["SC8002", "SC8002", "SC8002"]);
+  // ni-eval (code from strings) compiles natively, so the two packages that
+  // cannot are the violations; the comment on the line above names them.
+  expect(off.nodeIslands!.violations.map((v) => v.code)).toEqual(["SC8002", "SC8002"]);
   expect(coveragePasses(off, "island-gaps")).toBe(false);
 });
 

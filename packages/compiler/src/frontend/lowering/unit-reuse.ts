@@ -1,4 +1,4 @@
-/* Reuse of lowered units across builds (SCRIPTC_INCR_LOWERING=1).
+/* Reuse of lowered units across builds (on by default; SCRIPTC_INCR_LOWERING=0 turns it off).
  *
  * A build with a unit store records every reachable-emit unit
  * (unit-journal.ts) and writes the records to the store, one entry per
@@ -151,9 +151,14 @@ export function directoryUnitStore(
   };
 }
 
-/** Whether builds reuse lowered units (SCRIPTC_INCR_LOWERING=1). */
-export function unitReuseEnabled(): boolean {
-  return process.env["SCRIPTC_INCR_LOWERING"] === "1";
+/** Whether builds reuse lowered units. On by default: a build with a
+ * persistent cache records the units it lowers so the next build can apply
+ * them. `SCRIPTC_INCR_LOWERING=0` turns it off and `=1` states it. This is
+ * the lowering posture, not whether a store exists: a build with
+ * SCRIPTC_NO_CACHE keeps no store but still lowers the same way, so its
+ * output matches a cached build's. */
+export function unitReuseEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env["SCRIPTC_INCR_LOWERING"] !== "0";
 }
 
 /** Whether every unit whose record would apply lowers again and is checked
@@ -440,7 +445,8 @@ function assignedNames(node: ts.Node, hooks: UnitReuseHooks): string[] {
     const callee = call.expression;
     if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return;
     const holder = callee.expression.text;
-    if (holder !== "Object" && holder !== "Reflect") return;
+    if ((holder !== "Object" && holder !== "Reflect") || hooks.isLocal(callee.expression, node))
+      return;
     const args = call.arguments.nodes;
     switch (callee.name.text) {
       case "defineProperty":
@@ -732,9 +738,14 @@ function fileTable(
   const aliases: Alias[] = [];
   const keys = new Set<string>();
   let global = "";
+  // The keys only grow, so the ordinal search for a key resumes where its
+  // last one ended: many declarations sharing a key probe each ordinal once.
+  const nextOrdinal = new Map<string, number>();
   const unique = (key: string): string => {
-    let out = key;
-    for (let ordinal = 1; keys.has(out); ordinal++) out = `${key}#${ordinal}`;
+    let ordinal = nextOrdinal.get(key) ?? 0;
+    let out = ordinal === 0 ? key : `${key}#${ordinal}`;
+    while (keys.has(out)) out = `${key}#${++ordinal}`;
+    nextOrdinal.set(key, ordinal + 1);
     keys.add(out);
     return out;
   };
@@ -983,8 +994,14 @@ export class UnitReuse {
     file: string,
     source: ts.Node | null,
     owners: readonly ts.Node[],
+    lookup: "apply" | "prefetch" = "apply",
   ): StoredRecord | null {
-    if (this.journal !== null) return source === null ? null : this.journalCandidate(name);
+    // The prefetch probe runs before the same unit is checked for application.
+    if (this.journal !== null) {
+      const match = source === null ? null : this.journalCandidate(name);
+      if (match !== null && lookup === "apply") this.stats.candidates++;
+      return match;
+    }
     if (this.previous === null || source === null) return null;
     const before = this.previous.get(file);
     const now = this.tables.get(file);
@@ -1004,7 +1021,7 @@ export class UnitReuse {
     }
     const stored = units?.get(name);
     if (stored === undefined || !this.compatible(stored)) return null;
-    this.stats.candidates++;
+    if (lookup === "apply") this.stats.candidates++;
     for (const other of stored.files) {
       const then = this.previous.get(other);
       if (then === undefined || then.text !== this.tables.get(other)?.text) return null;
@@ -1064,7 +1081,6 @@ export class UnitReuse {
     }
     const unit = this.readUnits?.get(name);
     if (unit === undefined || !this.compatible(unit)) return null;
-    this.stats.candidates++;
     try {
       const candidate = storedRecord(unit);
       const fn = candidate.fn();

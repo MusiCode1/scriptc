@@ -1097,12 +1097,20 @@ export function lowerStaticResponseRead(
   };
 }
 
-/** A `Headers.get/has/forEach` call on a typed Headers: call the handle's
- * own implementation at a fixed method name through a typed native entry,
- * so the call stays in the static tier instead of lowering to dynInvoke.
+const HEADERS_STRING_MEMBERS = new Set(["get", "has", "set", "append", "delete"]);
+
+/** A `Headers` method call on a typed Headers: call the handle's own
+ * implementation at a fixed method name through a typed native entry, so
+ * the call stays in the static tier instead of lowering to dynInvoke.
  * `get` answers `string | null`; the checked-dynamic result converts to the
- * declared union at the boundary. A bracket call is lowered only for a
- * string-literal key. */
+ * declared union at the boundary.
+ *
+ * The entries that take a name (and, for a mutation, a value) are used only
+ * when every argument is already statically a string: then lowering adds no
+ * conversion, and Node's argument-evaluation order is unchanged. Any other
+ * argument type keeps the checked-dynamic call, whose WebIDL conversion and
+ * error messages are the existing path. A bracket call is lowered only for
+ * a string-literal key. */
 export function lowerStaticHeadersCall(lowerer: Lowerer, call: ts.CallExpression): IrExpr | null {
   if (
     call.questionDotToken ||
@@ -1116,12 +1124,26 @@ export function lowerStaticHeadersCall(lowerer: Lowerer, call: ts.CallExpression
   if (ts.isElementAccessExpression(access) && !ts.isStringLiteralLike(access.argumentExpression))
     return null;
   const member = staticResponseMemberName(lowerer, access);
-  if (member !== "get" && member !== "has" && member !== "forEach") return null;
+  if (
+    member !== "get" &&
+    member !== "has" &&
+    member !== "set" &&
+    member !== "append" &&
+    member !== "delete" &&
+    member !== "forEach"
+  )
+    return null;
   const args = call.arguments.nodes;
   if (args.some(ts.isSpreadElement)) return null;
-  if ((member === "get" || member === "has") && args.length !== 1) return null;
+  if (HEADERS_STRING_MEMBERS.has(member) && !headersStringArgs(lowerer, member, args)) return null;
+  if ((member === "get" || member === "has" || member === "delete") && args.length !== 1)
+    return null;
+  if ((member === "set" || member === "append") && args.length !== 2) return null;
   if (member === "forEach" && (args.length < 1 || args.length > 2)) return null;
-  if (fetchMemberMayBeOwn(lowerer, member)) return null;
+  /* An own property or an overridden method is answered at the call by the
+   * native entry itself (sf_headers_member_overridden), which falls back to
+   * the checked-dynamic dispatch; the program-wide "may be own" census is
+   * too broad here because unrelated record writes name these members too. */
   const recvType = lowerer.checker.getBaseTypeOfLiteralType(lowerer.typeOf(access.expression));
   const sym = recvType.getAliasSymbol() ?? recvType.getSymbol();
   if (!sym || ts.symbolName(sym) !== "Headers" || !lowerer.isStdlibSymbol(sym)) return null;
@@ -1130,10 +1152,12 @@ export function lowerStaticHeadersCall(lowerer: Lowerer, call: ts.CallExpression
   const loc = locOf(call);
   if (member === "get") {
     lowerer.unitEvents?.rules.add("lowerStaticHeadersCall.get");
+    const name = headersStringArg(lowerer, args[0]!);
+    if (name === null) return null;
     const raw: IrExpr = {
       kind: "libCall",
-      fn: "fetch.headersGet",
-      args: [recv, lowerer.lowerExprExpecting(args[0]!, DYN)],
+      fn: "fetch.headersGetStr",
+      args: [recv, name],
       type: DYN,
       loc,
     };
@@ -1142,25 +1166,73 @@ export function lowerStaticHeadersCall(lowerer: Lowerer, call: ts.CallExpression
   }
   if (member === "has") {
     lowerer.unitEvents?.rules.add("lowerStaticHeadersCall.has");
+    const name = headersStringArg(lowerer, args[0]!);
+    if (name === null) return null;
     return {
       kind: "libCall",
-      fn: "fetch.headersHas",
-      args: [recv, lowerer.lowerExprExpecting(args[0]!, DYN)],
+      fn: "fetch.headersHasStr",
+      args: [recv, name],
       type: BOOL,
       loc,
     };
     // end unit rule lowerStaticHeadersCall.has
+  }
+  if (member === "delete") {
+    const name = headersStringArg(lowerer, args[0]!);
+    if (name === null) return null;
+    return {
+      kind: "libCall",
+      fn: "fetch.headersDeleteStr",
+      args: [recv, name],
+      type: VOID,
+      loc,
+    };
+  }
+  if (member === "set" || member === "append") {
+    const name = headersStringArg(lowerer, args[0]!);
+    if (name === null) return null;
+    const value = headersStringArg(lowerer, args[1]!);
+    if (value === null) return null;
+    return {
+      kind: "libCall",
+      fn: member === "set" ? "fetch.headersSetStr" : "fetch.headersAppendStr",
+      args: [recv, name, value],
+      type: VOID,
+      loc,
+    };
   }
   const callback = lowerer.lowerExprExpecting(args[0]!, DYN);
   const thisArg =
     args[1] === undefined ? dynUndefinedExpr(loc) : lowerer.lowerExprExpecting(args[1], DYN);
   return {
     kind: "libCall",
-    fn: "fetch.headersForEach",
+    fn: "fetch.headersForEachTyped",
     args: [recv, callback, thisArg],
     type: VOID,
     loc,
   };
+}
+
+/** Whether every name/value argument of a typed Headers call is already a
+ * string, so the typed entry performs Node's conversion itself and the
+ * lowering inserts none. */
+function headersStringArgs(
+  lowerer: Lowerer,
+  member: string,
+  args: readonly ts.Expression[],
+): boolean {
+  const values = member === "set" || member === "append" ? args.slice(0, 2) : args.slice(0, 1);
+  return values.every((argument) => lowerer.irTypeOf(argument).kind === "string");
+}
+
+/** One argument of a `Headers` call as the string the static entry takes, or
+ * null when the value that reaches the slot is not a string. A cast can name
+ * a type the value does not have (`42 as unknown as string`), and the typed
+ * entry would then hand the runtime a slot it cannot read: the call keeps the
+ * checked-dynamic path, whose WebIDL conversion is Node's. */
+function headersStringArg(lowerer: Lowerer, argument: ts.Expression): IrExpr | null {
+  const value = lowerer.lowerExpr(argument);
+  return value.type.kind === "string" ? value : null;
 }
 
 function staticResponseMemberName(lowerer: Lowerer, access: StaticResponseAccess): string | null {
@@ -2485,36 +2557,37 @@ export function lowerEventTargetNew(lowerer: Lowerer, expr: ts.NewExpression): I
   if (args.some(ts.isSpreadElement)) return null;
   const loc = locOf(expr);
   if (name === "EventTarget") noteEventListeners(lowerer, loc);
+  const load = lowerer.httpMemberReceiverLoad(expr.expression, loc);
   const values = args.map((arg) =>
     ts.isObjectLiteralExpression(arg)
       ? lowerDynObjectLiteral(lowerer, arg)
       : lowerer.lowerExprExpecting(arg, DYN),
   );
-  if (name === "EventTarget") {
-    const result: IrExpr = { kind: "libCall", fn: "event.targetNew", args: [], type: DYN, loc };
-    if (values.length === 0) return result;
-    return {
-      kind: "seqExpr",
-      stmts: values.map((value): IrStmt => ({ kind: "exprStmt", expr: value, loc: value.loc })),
-      result,
-      type: DYN,
-      loc,
-    };
-  }
-  return {
-    kind: "libCall",
-    fn:
-      name === "Event"
-        ? "event.new"
-        : name === "CustomEvent"
-          ? "event.customNew"
-          : name === "MessageEvent"
-            ? "event.messageNew"
-            : "event.closeNew",
-    args: [{ kind: "dynArrLit", elems: values, type: DYN, loc }],
-    type: DYN,
-    loc,
-  };
+  const constructed: IrExpr =
+    name === "EventTarget"
+      ? { kind: "libCall", fn: "event.targetNew", args: [], type: DYN, loc }
+      : {
+          kind: "libCall",
+          fn:
+            name === "Event"
+              ? "event.new"
+              : name === "CustomEvent"
+                ? "event.customNew"
+                : name === "MessageEvent"
+                  ? "event.messageNew"
+                  : "event.closeNew",
+          args: [{ kind: "dynArrLit", elems: values, type: DYN, loc }],
+          type: DYN,
+          loc,
+        };
+  if (name === "EventTarget" && values.length === 0 && load === null) return constructed;
+  const stmts: IrStmt[] = [
+    ...(load === null ? [] : [load]),
+    ...(name === "EventTarget"
+      ? values.map((value): IrStmt => ({ kind: "exprStmt", expr: value, loc: value.loc }))
+      : []),
+  ];
+  return { kind: "seqExpr", stmts, result: constructed, type: DYN, loc };
 }
 
 export function lowerAbortControllerNew(lowerer: Lowerer, expr: ts.NewExpression): IrExpr | null {

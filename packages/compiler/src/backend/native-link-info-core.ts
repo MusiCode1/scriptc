@@ -34,6 +34,8 @@ export interface NativeLinkFeatures {
   /** fs.Utf8Stream: scr_fs_utf8_stream.c, the buffered file writer. */
   fsUtf8Stream?: boolean;
   fetch: boolean;
+  /** The Proxy global's descriptor and set paths: scr_dyn_proxy_ops.c. */
+  proxy?: boolean;
   /** The URLPattern global: scr_urlpattern.c. */
   urlPattern?: boolean;
   /** The WebSocket client (the global WebSocket class): scr_websocket.c. */
@@ -42,6 +44,15 @@ export interface NativeLinkFeatures {
   /** The WebAssembly API (scr_wasm.c). Absent when unused, so programs
    * without it keep their link identity. */
   wasm?: boolean;
+  /** The stack-switching build of scr_wasm.c (SCR_WASM_JSPI): a program that
+   * uses WebAssembly.Suspending, promising or SuspendError. Absent for every
+   * other Wasm program, so their objects stay identical. */
+  wasmJspi?: boolean;
+  /** The program loads a Node-API addon (process.dlopen): links scr_napi.c
+   * and makes the executable export the napi_* / node_api_* symbols an
+   * addon resolves at dlopen time. Absent for every other program, so their
+   * link identity and dynamic symbol table stay unchanged. */
+  napi?: boolean;
   /** The program assigns process.emitWarning: links the
    * SCR_WARNING_REPLACE variant of the dyn-async unit. */
   warningReplace?: boolean;
@@ -50,6 +61,11 @@ export interface NativeLinkFeatures {
    * scr_async.c. Absent for every other program, so their objects stay
    * identical. */
   promiseRejectDyn?: boolean;
+  /** The uncaught-exception path needs no checked-dynamic support: the
+   * program reads no captured stack, catches nothing, throws only Errors
+   * and primitives, and has no dyn tier/async/island/worker surface. Links
+   * the plain build of scr_exception.c (no dyn stack/cause hooks). */
+  plainErrorHandling?: boolean;
   /** The program uses a runtime feature only a JavaScript source reaches:
    * links the SCR_JS_OBJECT_MODEL build of every unit those features touch
    * (t262-da §J). Absent for every other program, so their objects stay
@@ -121,6 +137,14 @@ export interface NativeLinkFeatures {
    * build without the table drops the dyn renderer and the dyn tier with
    * it. */
   assertIfErrorDyn?: boolean;
+  /** util.inspect over options the program gives at run time
+   * (insp.inspectValue): the reader takes the options' members from the
+   * checked-dynamic value, so the callbacks they can carry (a stylize
+   * callback, a sorted comparator) belong to the SCR_INSPECT_CALLBACKS build
+   * of scr_inspect.c, the one build whose option calls reach the dynamic
+   * tier. Absent for every other program, so a program with literal options
+   * keeps the default inspect object and links no callback. */
+  inspectRuntimeOptions?: boolean;
   /** An fs.ReadStream or fs.WriteStream whose options can hold a `signal`:
    * links the SCR_FS_STREAM_SIGNAL build of the fs stream unit, and the
    * event-target unit its abort listener comes from. */
@@ -199,6 +223,9 @@ export interface NativeLinkFeatures {
   /** for await over checked-dynamic values: scr_dyn_for_await.c. Absent
    * (false) for programs without it. */
   dynForAwait?: boolean;
+  /** for-of over a checked-dynamic array stepped by index:
+   * scr_dyn_array_iter.c. Absent (false) for programs without one. */
+  dynArrayIter?: boolean;
   /** The keyed collections' prototype objects and member values, their
    * constructors' adder lookup, Map.prototype's dynamic forEach and the
    * ES2025 Set compositions: scr_dyn_collections.c. Absent (false)
@@ -229,12 +256,20 @@ export interface NativeLinkFeatures {
   /** A generator function that reads `this`: scr_gen_receiver.c. Absent
    * (false) for programs without one. */
   genReceiver?: boolean;
+  /** Native i64/u64 payload accessors and formatting: scr_ints.c. Absent
+   * (false) for every TypeScript program, which never emits the kinds. */
+  ints?: boolean;
   /** A record-to-record conversion reads a field the source type does not
    * declare through the kept-source table (frontend/lowering/
    * record-sources.ts): scr_record_source_get.c. Absent (false) for every
    * program, including one that only casts records, so a cast alone keeps
    * its runtime objects byte for byte. */
   recordSourceGet?: boolean;
+  /** Captured stack frames (scr_traceback.c): external IR only. */
+  tracebacks?: boolean;
+  /** Decimal digit forms for float formatting (scr_float_digits.c):
+   * external IR only. */
+  floatDigits?: boolean;
   /** A join of an array whose elements the compiler knows are strings:
    * scr_arr_join_str.c. Absent (false) for every other program, a join of
    * numbers among them, so they keep their runtime objects byte for byte. */
@@ -519,11 +554,11 @@ export const LINK_FEATURE_REQUIREMENTS: readonly LinkFeatureRequirement[] = [
   // scr_tls.c builds its peer-certificate object for tls.connect's
   // checkServerIdentity through scr_tls_x509.c, which builds the legacy
   // object with scr_x509.c: the certificate units come with the TLS unit.
-  { feature: "tls", requires: ["x509"] },
+  { feature: "tls", requires: ["x509", "regex"] },
   // scr_dns_resolve.c encodes query names with scr_idna.c's ToASCII (the
   // unit that rides the regex engine), and its queries ride the dgram
   // unit's poller.
-  { feature: "dnsResolve", requires: ["dgram", "regex"] },
+  { feature: "dnsResolve", requires: ["dgram", "regex", "assert"] },
   // scr_event_target.c holds the events-module helpers over an EventTarget
   // or a NodeEventTarget and the `events.on`/`events.once` target paths;
   // they answer NodeEventTarget receivers through the emitter unit's
@@ -531,19 +566,31 @@ export const LINK_FEATURE_REQUIREMENTS: readonly LinkFeatureRequirement[] = [
   // unit is selected by eventTarget (a compiled EventTarget subclass,
   // util.debounce/throttle, an abort.* call), by abortSignal and by
   // nativeFetch, so each of those requires the emitter and the symbol with
-  // it.
-  { feature: "eventTarget", requires: ["emitter", "symbol"] },
-  { feature: "abortSignal", requires: ["emitter", "symbol"] },
+  // it. The unit also calls scr_dyn_call for then/handleEvent callbacks, so
+  // each of them requires the invoke unit too (a Windows link of a program
+  // that selects this unit without dynInvoke reports undefined symbol
+  // scr_dyn_invoke referenced by scr_event_target.o).
+  { feature: "eventTarget", requires: ["emitter", "symbol", "dynInvoke"] },
+  { feature: "abortSignal", requires: ["emitter", "symbol", "dynInvoke"] },
   // fetch's HTTP/1 client and its body streams ride the same IncomingMessage
   // bridge as http's, so fetch links http (and, through it, stream).
-  { feature: "fetch", requires: ["emitter", "symbol", "http"] },
+  { feature: "fetch", requires: ["emitter", "symbol", "http", "assert", "dynInvoke"] },
   // scr_urlpattern.c compiles each component pattern through the regex
   // engine (scr_regex.c) at construction, as the standard requires.
+  //
+  // `proxy` has no line: scr_dyn_proxy_ops.c installs a table of the object
+  // model's own entry points, and the object model (scr_json.c) is in every
+  // program's link, so the unit links alone. The `dyn.proxyNew` and global-read
+  // calls that select it select the invoke and constructor units through their
+  // own rules.
   { feature: "urlPattern", requires: ["regex"] },
   // scr_websocket.c dials through scr_net.c and sc_http.c's client, wraps
   // wss connections with scr_tls.c, and dispatches its events through
   // scr_event_target.c (with the emitter and symbol units that unit needs).
-  { feature: "webSocket", requires: ["net", "http", "tls", "emitter", "symbol", "dynAsync"] },
+  {
+    feature: "webSocket",
+    requires: ["net", "http", "tls", "emitter", "symbol", "dynAsync", "dynInvoke"],
+  },
   // A Blob (built, or produced by a body read) is a native handle of the
   // blob unit, which the checked-dynamic tier links; the fetch unit's
   // SCR_WEB_BODIES build reads its bytes through that unit.
@@ -556,7 +603,27 @@ export const LINK_FEATURE_REQUIREMENTS: readonly LinkFeatureRequirement[] = [
   { feature: "eventsOnceSignal", requires: ["emitter"] },
   // scr_perf.c resolves performance.measure's Node timing milestone names
   // ("loopStart", "loopExit") through scr_perf_loop.c's getters.
-  { feature: "dynAsync", requires: ["perfLoop"] },
+  { feature: "dynAsync", requires: ["perfLoop", "assert"] },
+  // scr_async_dyn.c's assert.rejects judge calls scr_assert.c's expectsError
+  // and message-clear helpers, so every feature that links the
+  // checked-dynamic promise unit brings the assert unit with it. dynAsync,
+  // fetch and dnsResolve already have an entry above, so their requirement
+  // joins it there rather than in a second line here: the registry holds one
+  // entry per feature. The workers unit already links assert for its symbol
+  // reasons (the scr_assert.c gate and the pack matrix both name it), so it
+  // needs no line here.
+  { feature: "dynInvoke", requires: ["assert"] },
+  // scr_inspect.c calls scr_dyn_call for a [nodejs.util.inspect.custom] hook in
+  // the build every inspect program links, and its SCR_INSPECT_CALLBACKS build
+  // calls it for a stylize or sorted callback too. The invoke unit therefore
+  // comes with the inspect unit: a program that links the util runtime alone
+  // for styleText selects no other invoke feature, and the absence showed up as
+  // an undefined symbol at the link.
+  { feature: "inspect", requires: ["dynInvoke"] },
+  { feature: "dc", requires: ["assert"] },
+  { feature: "fileHandle", requires: ["assert"] },
+  { feature: "nodeIsland", requires: ["assert"] },
+  { feature: "nodeTest", requires: ["assert"] },
   // scr_watch_async.c reports its bounded queue's dropped events through
   // scr_emit_warning (scr_async_dyn.c, Node's process warning report and
   // listeners), so the iterator unit brings the checked-dynamic async unit
@@ -687,6 +754,7 @@ export function formatNativeLinkInfo(
     runtimeArchives: pack.selected.archives.map((artifact) => join(pack.root, artifact.path)),
     runtimeSystemLibraries: pack.selected.systemLibraries,
     optimization: pack.flavor,
+    ...(pack.selected.features.napi === true ? { napi: true } : {}),
   });
   return {
     schema: "scriptc.native-link-info.v1",

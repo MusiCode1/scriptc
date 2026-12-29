@@ -52,7 +52,10 @@ export interface JsxPragmas {
 export function jsxPragmas(text: string): JsxPragmas {
   const pragmas: JsxPragmas = {};
   for (const comment of leadingMultiLineComments(text)) {
-    const pattern = /@(\S+)(\s+(?:\S.*)?)?$/gm;
+    // A pragma's value is the rest of its own line: the whitespace separating a
+    // pragma from its value may not cross a line break, or the ` * ...` line
+    // under an empty `@jsx` becomes its value.
+    const pattern = /@(\S+)([^\S\r\n\u2028\u2029]+(?:\S.*)?)?$/gm;
     for (let match = pattern.exec(comment); match !== null; match = pattern.exec(comment)) {
       const argument = match[2]?.trim().split(/\s+/)[0];
       if (!argument) continue;
@@ -75,7 +78,9 @@ export function jsxPragmas(text: string): JsxPragmas {
   return pragmas;
 }
 
-/** The `/* ... *\/` comments before a file's first token (after a shebang). */
+/** The text of the multi-line comments before a file's first token (after a
+ * shebang), without the `/*` and `*\/` delimiters: a pragma value ends where
+ * the comment does, not at its closing `*\/`. */
 function leadingMultiLineComments(text: string): string[] {
   const comments: string[] = [];
   let i = text.startsWith("#!") ? text.indexOf("\n") : 0;
@@ -88,9 +93,8 @@ function leadingMultiLineComments(text: string): string[] {
       while (i < text.length && !isLineBreak(text.charCodeAt(i))) i++;
     } else if (text.startsWith("/*", i)) {
       const end = text.indexOf("*/", i + 2);
-      const close = end < 0 ? text.length : end + 2;
-      comments.push(text.slice(i, close));
-      i = close;
+      comments.push(text.slice(i + 2, end < 0 ? text.length : end));
+      i = end < 0 ? text.length : end + 2;
     } else {
       break;
     }
@@ -221,6 +225,22 @@ export type JsxContextTypes = (
   helpers: JsxTypeHelpers,
 ) => string | undefined;
 
+/** The type an element's props object is built at, or undefined when the
+ * rewrite leaves it to the runtime call's own parameter type. A component
+ * whose props type is a union (`{ active: true; ... } | { active?: false;
+ * ... }`) is the case: the runtime call's `props` parameter is one wide
+ * object type, so the object is built at that type and the arm the element's
+ * attributes select is lost. A checked conversion back to the union then
+ * picks the first arm whose structure fits, which need not be the arm the
+ * checker proved (`{ active: false }` fits `{ active: true }`'s storage
+ * too), and the code compiled for the narrowed arm reads a tag the value
+ * does not carry. Naming the arm here builds the object at its own layout,
+ * so the value carries the arm through the dynamic boundary. */
+export type JsxPropsTypes = (
+  opening: ts.JsxOpeningElement | ts.JsxSelfClosingElement,
+  helpers: JsxTypeHelpers,
+) => string | undefined;
+
 /** Names for type helpers the rewrite declares in the file. The rewriter
  * picks names no identifier in the file uses, so a local `Parameters`,
  * `Partial`, `NonNullable` or `InstanceType` cannot capture them. */
@@ -231,8 +251,18 @@ export interface JsxTypeHelpers {
   known(): string;
   /** A helper that makes every member of a type optional. */
   partial(): string;
-  /** A helper that answers the arm of a union a discriminant selects. */
+  /** A helper that answers the arms of a union whose members accept every
+   * discriminant value the element gives: `arm<Props, { kind: "left"; size:
+   * "s" }>`. An arm is kept when it has each member and the member's type
+   * accepts the value, as the checker narrows a JSX element's union props
+   * type, so a union-literal member (`kind: "a" | "b"`) or an optional one
+   * (`active?: false`) selects its arm, and an arm whose member is wider
+   * (`kind: string`) is still excluded by the element's other discriminants. */
   arm(): string;
+  /** The name of a type alias the rewrite declares once per scope and arm.
+   * The scope is the element for explicit discriminants, or the union props
+   * type for omitted ones. `text` must name no binding, only literal types. */
+  discriminants(scope: object, arm: object, text: string): string;
 }
 
 /** The file's text with its JSX replaced by the calls TypeScript emits for
@@ -242,8 +272,9 @@ export function lowerJsx(
   sf: ts.SourceFile,
   plan: JsxEmitPlan,
   contextTypes?: JsxContextTypes,
+  propsTypes?: JsxPropsTypes,
 ): LoweredJsx {
-  return new JsxRewriter(sf, plan, contextTypes).file();
+  return new JsxRewriter(sf, plan, contextTypes, propsTypes).file();
 }
 
 /** True when a JSX attribute value or child expression holds a function
@@ -377,6 +408,7 @@ class JsxRewriter {
     private readonly sf: ts.SourceFile,
     private readonly plan: JsxEmitPlan,
     private readonly contextTypes: JsxContextTypes | undefined,
+    private readonly propsTypes: JsxPropsTypes | undefined,
   ) {
     this.text = sf.text;
   }
@@ -384,8 +416,8 @@ class JsxRewriter {
   file(): LoweredJsx {
     this.copy(0, this.text.length);
     const insertAt =
-      this.plan.runtime === "automatic" || this.helpersUsed.size > 0 ? this.prologueEnd() : -1;
-    if (insertAt >= 0) this.insertPrologue(insertAt);
+      this.plan.runtime === "automatic" || this.helpersUsed.size > 0 ? this.prologueEnd() : null;
+    if (insertAt !== null) this.insertPrologue(insertAt.at, insertAt.afterBareDirective);
     const segments = this.segments;
     const total = this.length;
     return {
@@ -436,7 +468,25 @@ class JsxRewriter {
     known: () => this.helperName("known"),
     partial: () => this.helperName("partial"),
     arm: () => this.helperName("arm"),
+    discriminants: (scope, arm, text) => {
+      let arms = this.discriminantNames.get(scope);
+      if (arms === undefined) {
+        arms = new Map();
+        this.discriminantNames.set(scope, arms);
+      }
+      let name = arms.get(arm);
+      if (name === undefined) {
+        name = this.uniqueName("__jsx_discriminants");
+        arms.set(arm, name);
+        this.discriminantDeclarations.push(`type ${name} = ${text};`);
+      }
+      return name;
+    },
   };
+  /** The discriminants aliases, by scope and arm, and their
+   * declarations in the order of first use. */
+  private readonly discriminantNames = new Map<object, Map<object, string>>();
+  private readonly discriminantDeclarations: string[] = [];
 
   private helperName(kind: "props" | "known" | "partial" | "arm"): string {
     this.helpersUsed.add(kind);
@@ -467,7 +517,10 @@ class JsxRewriter {
     if (this.helpersUsed.has("partial"))
       parts.push(`type ${this.helperName("partial")}<T> = { [K in keyof T]?: T[K] };`);
     if (this.helpersUsed.has("arm"))
-      parts.push(`type ${this.helperName("arm")}<T, K> = T extends K ? T : never;`);
+      parts.push(
+        `type ${this.helperName("arm")}<T, D> = T extends unknown ? ({ [K in keyof D]: K extends keyof T ? (D[K] extends T[K] ? true : false) : false }[keyof D] extends true ? T : never) : never;`,
+      );
+    for (const declaration of this.discriminantDeclarations) parts.push(declaration);
     return `${parts.join(" ")} `;
   }
 
@@ -497,32 +550,50 @@ class JsxRewriter {
       visit(this.sf);
       this.names = names;
     }
-    let name = base;
-    for (let i = 1; this.names.has(name); i++) name = `${base}_${i}`;
+    // The names only grow, so every suffix below the one a base last took is
+    // still taken: the search resumes there, and a file that asks for one
+    // base per site (a discriminants alias per component) probes each
+    // suffix once rather than once per site.
+    let i = this.nextSuffix.get(base) ?? 0;
+    let name = i === 0 ? base : `${base}_${i}`;
+    while (this.names.has(name)) name = `${base}_${++i}`;
+    this.nextSuffix.set(base, i + 1);
     this.names.add(name);
     return name;
   }
+  /** The suffix each base's next unique name starts its search at. */
+  private readonly nextSuffix = new Map<string, number>();
 
   /** Where the runtime imports go: after the leading "use strict"-style
-   * directives, else before the first statement, so the inserted text
-   * shares that statement's line. */
-  private prologueEnd(): number {
+   * directives, else before the first statement, so the inserted text shares
+   * that statement's line. A directive written without a semicolon ends its
+   * statement through the line break alone, so the insertion has to separate
+   * itself from the literal: `"use client"import { ... }` is no statement, and
+   * `"use client"` would stop being a directive. */
+  private prologueEnd(): { at: number; afterBareDirective: boolean } | null {
     const statements = this.sf.statements.nodes;
-    let end = -1;
+    let directive: ts.ExpressionStatement | undefined;
     for (const statement of statements) {
       if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) break;
-      end = statement.end;
+      directive = statement;
     }
-    if (end >= 0) return end;
+    if (directive !== undefined) {
+      // The only text after an expression statement's expression is its
+      // semicolon, so equal ends mean the source left it out.
+      return { at: directive.end, afterBareDirective: directive.end === directive.expression.end };
+    }
     const first = statements[0];
-    return first === undefined ? this.text.length : first.getStart(this.sf);
+    return {
+      at: first === undefined ? this.text.length : first.getStart(this.sf),
+      afterBareDirective: false,
+    };
   }
 
   /** Inserts the type helpers and the imports (or, in a CommonJS file, the
    * requires) of the runtime functions the file's JSX used, and react-jsxdev's
    * file name constant, at `at`: imports in the reverse order of their
    * modules' first use, as TypeScript inserts each after the prologue. */
-  private insertPrologue(at: number): void {
+  private insertPrologue(at: number, afterBareDirective: boolean): void {
     const declarations = this.helperDeclarations();
     const esm = ts.isExternalModule(this.sf);
     const parts: string[] = [];
@@ -540,6 +611,9 @@ class JsxRewriter {
       parts.push(`const ${this.fileNameLocal} = ${JSON.stringify(this.sf.fileName)};`);
     const text = `${declarations}${parts.join(" ")}${parts.length === 0 ? "" : " "}`;
     if (text.length === 0) return;
+    // The semicolon is the whole statement the literal ended without, so it
+    // keeps the directive one statement and every line where it was.
+    const inserted = afterBareDirective ? `;${text}` : text;
     let index = 0;
     let rewritten = 0;
     for (; index < this.segments.length; index++) {
@@ -553,20 +627,20 @@ class JsxRewriter {
     const holder = this.segments[index];
     const joined = this.pieces.join("");
     this.pieces.length = 0;
-    this.pieces.push(joined.slice(0, rewritten), text, joined.slice(rewritten));
+    this.pieces.push(joined.slice(0, rewritten), inserted, joined.slice(rewritten));
     const following: Segment[] = [{ rewritten, original: at, copied: 0 }];
     if (holder !== undefined && holder.copied > 0) {
       const head = at - holder.original;
       const tail = holder.copied - head;
       holder.copied = head;
       if (tail > 0)
-        following.push({ rewritten: rewritten + text.length, original: at, copied: tail });
+        following.push({ rewritten: rewritten + inserted.length, original: at, copied: tail });
     }
     for (let i = index + 1; i < this.segments.length; i++)
-      this.segments[i]!.rewritten += text.length;
+      this.segments[i]!.rewritten += inserted.length;
     this.segments.splice(index + 1, 0, ...following);
     if (holder !== undefined && holder.copied === 0) this.segments.splice(index, 1);
-    this.length += text.length;
+    this.length += inserted.length;
   }
 
   /** Emits source text [start, end) unchanged. */
@@ -705,7 +779,9 @@ class JsxRewriter {
       this.emit(`${factory}(`);
       this.tagName(opening.tagName);
       this.emit(", ");
-      this.attributes(opening.attributes.properties.nodes, null);
+      const properties = opening.attributes.properties.nodes;
+      if (properties.length === 0) this.emit("null");
+      else this.props(opening, () => this.attributes(properties, null));
     }
     for (const child of children) {
       if (ts.isJsxText(child)) {
@@ -786,8 +862,10 @@ class JsxRewriter {
           property.name.text === "key",
       );
       const attributes = properties.filter((property) => property !== key);
-      if (attributes.length === 0 && childrenProp === null) this.emit("{}");
-      else this.attributes(attributes, childrenProp);
+      this.props(opening, () => {
+        if (attributes.length === 0 && childrenProp === null) this.emit("{}");
+        else this.attributes(attributes, childrenProp);
+      });
     }
     if (key !== undefined) {
       this.emit(", ");
@@ -830,6 +908,22 @@ class JsxRewriter {
       this.emit(this.text.slice(tag.getStart(this.sf), tag.end));
     }
     this.cursor = tag.end;
+  }
+
+  /** Emits an element's props object through `emit` (the call's own `null`
+   * or `{}` stays as it is), at the type propsTypes names for the element
+   * when it names one: the object is then built at that type, so a union
+   * props type's selected arm is the arm the value carries across the
+   * runtime call's wide `props` parameter (JsxPropsTypes). */
+  private props(opening: ts.JsxOpeningElement | ts.JsxSelfClosingElement, emit: () => void): void {
+    const type = this.propsTypes?.(opening, this.helpers);
+    if (type === undefined) {
+      emit();
+      return;
+    }
+    this.emit("(");
+    emit();
+    this.emit(`) as ${type}`);
   }
 
   /** The props object of `properties`, then `children` (the automatic
@@ -882,7 +976,7 @@ class JsxRewriter {
       this.sync(attribute.end);
     }
     if (children !== null) {
-      this.emit(", ");
+      separate();
       children();
     }
     this.emit(" }");

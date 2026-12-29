@@ -50,15 +50,55 @@ export function driverFindsLld(driver: string, env: NodeJS.ProcessEnv = process.
   return resolvedLldFile(driver, env) !== null;
 }
 
-/** `-fuse-ld=lld` for Linux links whose driver finds ld.lld. */
+/** `-fuse-ld=lld` for Linux links. A distribution ships its own `ld.lld`
+ * beside the LLVM helper; `bundled` names it, and the driver runs that file
+ * instead of searching beside itself and on PATH. */
 export function lldLinkerArgs(
   platform: string,
   driver: string,
   env: NodeJS.ProcessEnv = process.env,
+  bundled?: string,
 ): string[] {
-  return platform === "linux" && env["SCRIPTC_LINKER"] === undefined && driverFindsLld(driver, env)
-    ? ["-fuse-ld=lld"]
-    : [];
+  if (platform !== "linux" || env["SCRIPTC_LINKER"] !== undefined) return [];
+  const lld = bundled ?? env["SCRIPTC_LLD"];
+  if (lld !== undefined && isFile(lld)) return [`-fuse-ld=${lld}`];
+  return driverFindsLld(driver, env) ? ["-fuse-ld=lld"] : [];
+}
+
+/** The one-line warning a Linux link prints when it could not use lld. */
+export function lldFallbackWarning(reason: string): string {
+  return (
+    `scriptc: warning: ${reason}; linking with the driver's default linker ` +
+    "makes the executable much larger (install lld or set SCRIPTC_LINKER)\n"
+  );
+}
+
+/** Why a link that carries the profile's function layout cannot fall back to
+ * the driver's default linker, or null when it carries no layout. The layout
+ * reaches lld through `--symbol-ordering-file`; a driver's own linker lays the
+ * functions out in its own order, so the executable would no longer match the
+ * profile it was built from and the profile check would blame the wrong thing
+ * long after the real failure. A link without a layout keeps the fallback. */
+export function lldLayoutFailure(reason: string, layout: boolean): string | null {
+  if (!layout) return null;
+  return (
+    `the link could not apply the profile's function layout (${reason}); ` +
+    "a build laid out without it would not match the profile the compiler was optimized with, " +
+    "so the link stops here instead of falling back to the driver's default linker — " +
+    "install lld, set SCRIPTC_LINKER, or unset SCRIPTC_NATIVE_PROFILE_USE to link without a layout"
+  );
+}
+
+/** The line of a link failure that names lld, or the first line, for a
+ * one-line warning. */
+export function lldFailureLine(detail: string): string {
+  const lines = detail
+    .split("\n")
+    .map((text) => text.trim())
+    .filter((text) => text !== "");
+  const line =
+    lines.find((text) => text.includes("ld.lld") || text.includes("lld:")) ?? lines[0] ?? "";
+  return line.length > 160 ? `${line.slice(0, 157)}...` : line;
 }
 
 /**

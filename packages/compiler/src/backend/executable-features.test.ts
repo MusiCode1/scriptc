@@ -25,15 +25,25 @@ function holding(type: IrType | null): IrModule {
   };
 }
 
+/* The plain error-handling build is on unless a module catches, reads a
+ * caught stack, or holds a checked-dynamic value; it is asserted separately
+ * so the optional-runtime lists below stay about the units a program adds. */
 const on = (mod: IrModule): string[] =>
   Object.entries(executableLinkFeatures(mod))
-    .filter(([, value]) => value === true)
+    .filter(([name, value]) => value === true && name !== "plainErrorHandling")
     .map(([name]) => name);
 
 describe("the link features of a program", () => {
   test("a program with no optional runtime links none", () => {
     expect(on(holding(null))).toEqual([]);
     expect(executableLinkFeatures(holding(null))).toMatchObject(noLinkFeatures());
+  });
+
+  test("the plain error-handling build is on until a value or a catch needs the dynamic model", () => {
+    expect(executableLinkFeatures(holding(null)).plainErrorHandling).toBe(true);
+    expect(
+      executableLinkFeatures({ ...holding(null), workers: true }).plainErrorHandling,
+    ).toBeUndefined();
   });
 
   test.each(["http2Session", "http2Stream"] as const)(
@@ -44,9 +54,11 @@ describe("the link features of a program", () => {
       // for it. The http unit is linked because scr_http2.c calls into it;
       // #4343 routes its TLS connect options through the connection, which
       // also links the HTTP body async-iterator bridge (dynAsync) and the
-      // event-loop timing source (perfLoop).
+      // event-loop timing source (perfLoop). The checked-dynamic async unit
+      // itself calls scr_assert.c's assert.rejects helpers, so the assert
+      // unit comes with it.
       expect(moduleRuntimeFeatures(mod).http).toBe(false);
-      expect(on(mod)).toEqual(["dynAsync", "net", "http", "http2", "perfLoop"]);
+      expect(on(mod)).toEqual(["assert", "dynAsync", "net", "http", "http2", "perfLoop"]);
     },
   );
 
@@ -55,7 +67,22 @@ describe("the link features of a program", () => {
     expect(on(holding({ kind: "httpReq" }))).toEqual(["net", "http"]);
     // #4343 passes TLS connect options through the connection, which reads
     // X509Certificate's members: the tls unit now links the x509 unit.
-    expect(on(holding({ kind: "secureCtx" }))).toEqual(["net", "http", "tls", "x509"]);
+    expect(on(holding({ kind: "secureCtx" }))).toEqual(["regex", "net", "http", "tls", "x509"]);
+  });
+
+  test("an object model program links the dyn-invoke unit its json build calls", () => {
+    // A mutable buffer is an object model fact: the program names
+    // WebAssembly.Memory or resizes an ArrayBuffer. scr_json.c's object
+    // model build reads inherited descriptor members through
+    // scr_dyn_inherited_read (scr_dyn_invoke.c), and the program has no dyn
+    // feature of its own, so the object model links the unit itself.
+    const mod = holding(null);
+    const facts = { ...moduleRuntimeFeatures(mod), mutableBuffers: true };
+    const linked = executableLinkFeatures(mod, false, false, false, facts);
+    expect(linked).toMatchObject({ jsObjectModel: true, dynInvoke: true });
+    // A program without the fact links neither.
+    expect(executableLinkFeatures(mod)).toMatchObject({ dynInvoke: false });
+    expect(executableLinkFeatures(mod).jsObjectModel).toBeUndefined();
   });
 
   test("a Windows async program links the events unit its process listeners call", () => {
@@ -83,5 +110,18 @@ describe("the link features of a program", () => {
       dynInvoke: true,
       events: true,
     });
+  });
+
+  test("a Windows async program links the event-target unit the perf timeline calls", () => {
+    // scr_perf.c rides the async unit and registers timeline listeners
+    // through scr_et_*; util's text styling links the async unit with no
+    // event-target fact of its own. COFF keeps the callers, so the pack link
+    // needs the unit and the units eventTarget requires.
+    const mod = holding({ kind: "http2Session" });
+    const elf = executableLinkFeatures(mod);
+    expect(elf.dynAsync).toBe(true);
+    expect(elf.eventTarget).toBeUndefined();
+    const coff = executableLinkFeatures(mod, false, false, true);
+    expect(coff).toMatchObject({ dynAsync: true, eventTarget: true, emitter: true, symbol: true });
   });
 });
