@@ -64,7 +64,13 @@ jobs:
           find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | tee -a "$RUNNER_TEMP/results/input.txt"
           grep -q '^a102e7d04059de5555e73580bdafe9ce4e68195126a60283ad453132f00798ab ' "$RUNNER_TEMP/results/input.txt"
       - name: Collect diagnostics
-        run: bash "$RUNNER_TEMP/t3-compare/build.sh"
+        run: |
+          # Leave physical memory for the Actions worker while the compiler swaps.
+          ulimit -c 0
+          exec sudo systemd-run --scope --quiet -p MemoryMax=14G -p MemorySwapMax=24G -p OOMPolicy=continue \
+            --uid="$(id -u)" --gid="$(id -g)" -- env PATH="$PATH" HOME="$HOME" \
+            RUNNER_TEMP="$RUNNER_TEMP" GITHUB_WORKSPACE="$GITHUB_WORKSPACE" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" \
+            bash "$RUNNER_TEMP/t3-compare/build.sh"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
