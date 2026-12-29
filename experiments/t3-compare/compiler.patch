@@ -1,0 +1,118 @@
+--- a/packages/compiler/src/executable/prepare.ts
++++ b/packages/compiler/src/executable/prepare.ts
+@@ -59,6 +59,7 @@
+   classifyRefusal,
+   isIslandReasonCode,
+ } from "../node-islands/classify.js";
++import { trackedReadFile } from "../frontend/input-tracker.js";
+ import { packageDirOf, packageVersionOf } from "../node-islands/origin.js";
+ import { describe } from "../node-islands/summary.js";
+ import { resolveBareModule } from "../frontend/resolve.js";
+@@ -293,6 +294,27 @@
+   | { kind: "failed"; failure: CompileFailure }
+   | { kind: "retry"; request: RoundRequest };
+ 
++/** SCRIPTC_ISLAND_SEED=<file>: the island set an earlier build of the same
++ * program decided, as a JSON array of `{ name, dir }` with each package's
++ * installed directory. The first round starts from it, as a retry round
++ * starts from the set the round before it grew, so packages no
++ * `--node-island` mark can name (a mark must match the no-island program)
++ * are covered too. */
++function seededIslands(): Map<string, IslandPackage> {
++  const file = process.env["SCRIPTC_ISLAND_SEED"];
++  const islands = new Map<string, IslandPackage>();
++  if (file === undefined || file === "") return islands;
++  const text = trackedReadFile(file);
++  if (text === null) throw new Error(`SCRIPTC_ISLAND_SEED: cannot read ${file}`);
++  for (const { name, dir } of JSON.parse(text) as { name: string; dir: string }[]) {
++    const version = packageVersionOf(dir);
++    if (version === null) throw new Error(`SCRIPTC_ISLAND_SEED: no package '${name}' in ${dir}`);
++    const reason = "an earlier build of this program ran it in Node";
++    islands.set(name, { name, version, dir, class: "packaging", reason });
++  }
++  return islands;
++}
++
+ /** Release the parser/checker before native object generation begins.
+  * `unitStore` keeps the lowered units of this build for the next one
+  * (unit-reuse.ts). */
+@@ -338,7 +360,7 @@
+   // unreachable before the next round loads (on pi the frontend's RSS grew
+   // 5.3 -> 10 GB across three rounds while the rounds were recursive).
+   let request: RoundRequest = {
+-    islands: lowerIslands,
++    islands: lowerIslands.size > 0 ? lowerIslands : seededIslands(),
+     modules: lowerModules,
+     retryFences,
+     unitStore,
+--- a/packages/compiler/src/frontend/lowering/lowerer.ts
++++ b/packages/compiler/src/frontend/lowering/lowerer.ts
+@@ -1768,6 +1768,20 @@
+  * after its request which the general stream pass did not meet. */
+ const CHECK_STREAM_MODE = process.env["SCRIPTC_CHECK_STREAM_MODE"] === "1";
+ 
++/** SCRIPTC_STREAM_MODE=general|dyn names the stream mode a previous build of
++ * the same program ended in (the `general-streams-relower` or
++ * `dyn-streams-relower` phase SCRIPTC_TIMING prints). The lowering starts in
++ * that mode instead of running the passes that only ask for it. The caller
++ * vouches for the value: a program that would not have asked for the mode
++ * lowers in it all the same. Null leaves the choice to the passes. */
++function knownStreamMode(): { dyn: boolean } | null {
++  const raw = process.env["SCRIPTC_STREAM_MODE"];
++  if (raw === undefined || raw === "") return null;
++  if (raw !== "general" && raw !== "dyn")
++    throw new Error(`SCRIPTC_STREAM_MODE must be "general" or "dyn", not "${raw}"`);
++  return { dyn: raw === "dyn" };
++}
++
+ /** The class values a pass after `pass` holds as it did
+  * (LowererMode.dynamicClassValues). */
+ function dynamicClassValuesOf(pass: Lowerer): Pick<LowererMode, "dynamicClassValues"> {
+@@ -2112,6 +2126,10 @@
+     options.abortOnStreamFlags !== false &&
+     (options.unitStore ?? null) === null &&
+     options.coverage !== true;
++  // The mode the build already knows (SCRIPTC_STREAM_MODE) replaces the
++  // passes that only ask for it, under the conditions that let those passes
++  // end where they ask.
++  const presetStreamMode = abortReplacedPasses || (options.unitStore != null && !CHECK_STREAM_MODE && options.abortOnStreamFlags !== false && options.coverage !== true && process.env["SCRIPTC_STREAM_MODE"] === "dyn") ? knownStreamMode() : null;
+   // The push-down pass is released through `pushDownEmit` once a relower
+   // replaces it: a Lowerer's mapper, unit and symbol tables are the round's
+   // largest allocation next to the IR it emits, and the interpreter keeps a
+@@ -2212,6 +2230,7 @@
+   let reachable: Set<string>;
+   let result: LowerResult;
+   try {
++    if (presetStreamMode !== null) throw new StreamFlagsAbort();
+     const emitted = pushDownEmit.emitReachable(options.libRoots, options.unitStore ?? null);
+     reachable = emitted.reachable;
+     result = emitted.result;
+@@ -2235,7 +2254,9 @@
+   let resultLowerer: Lowerer = pushDownEmit;
+   timing("reachable-emit", {
+     reachable: reachable.size,
+-    ...(pushDownAborted ? { aborted: "stream-flags" } : {}),
++    ...(pushDownAborted
++      ? { aborted: presetStreamMode !== null ? "stream-mode-known" : "stream-flags" }
++      : {}),
+     // The program holds a primitive constructor in its typed form
+     // (held-constructors.ts): what makes its refusals count for the
+     // comparison round below.
+@@ -2248,7 +2269,7 @@
+   // The stream pass below replaces this pass's result outright, so the
+   // whole-slot comparison runs after it for those programs (it would
+   // otherwise pay for a result the stream pass throws away).
+-  const pushDownRequest = pushDownEmit.requestedStreamMode();
++  const pushDownRequest = presetStreamMode ?? pushDownEmit.requestedStreamMode();
+   const generalNodeStreams = pushDownRequest !== null;
+   // SCRIPTC_CHECK_STREAM_MODE reads this off the push-down pass, which that
+   // mode lowers to its end; the pass itself may be released by then.
+@@ -2510,7 +2531,7 @@
+     if (replay) globalThis.gc?.();
+     const phase = dyn ? "dyn-streams-relower" : "general-streams-relower";
+     try {
+-      const generalEmitted = general.emitReachable(options.libRoots);
++      const generalEmitted = general.emitReachable(options.libRoots, !replay && dyn && presetStreamMode?.dyn ? options.unitStore ?? null : null);
+       reachable = generalEmitted.reachable;
+       result = generalEmitted.result;
+     } catch (e) {

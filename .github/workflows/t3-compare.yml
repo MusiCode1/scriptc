@@ -1,0 +1,72 @@
+name: Compare native Effect diagnostics on T3
+
+on:
+  push:
+    branches: [integration/scriptc-0.6.1]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: contains(github.event.head_commit.message, '[compare-t3]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [baseline, merged]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+      - name: Prepare runner
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo swapoff -a
+          sudo fallocate -l 28G /swap-t3
+          sudo chmod 600 /swap-t3
+          sudo mkswap /swap-t3 >/dev/null
+          sudo swapon /swap-t3
+          free -m
+          df -h /
+          mkdir "$RUNNER_TEMP/results"
+          cp -R experiments/t3-compare "$RUNNER_TEMP/"
+          git fetch --no-tags --depth=1 origin 438aa5895ded73294c4607775823d004370ad088
+          git archive FETCH_HEAD experiments/t3-server-run | tar -x -C "$RUNNER_TEMP"
+      - name: Build compiler from source
+        run: |
+          if [[ '${{ matrix.compiler }}' == baseline ]]; then
+            git fetch --no-tags --depth=1 origin 62faa8f9c3f2da6c304181c6160fc6bb72719d3a
+            git checkout --detach FETCH_HEAD
+          fi
+          git rev-parse HEAD | tee "$RUNNER_TEMP/results/revision.txt"
+          patch -p1 --fuzz=0 <"$RUNNER_TEMP/t3-compare/compiler.patch"
+          bash "$RUNNER_TEMP/experiments/t3-server-run/setup-compiler.sh"
+      - name: Prepare pinned T3 server
+        run: |
+          set -o pipefail
+          mkdir "$RUNNER_TEMP/t3"
+          cd "$RUNNER_TEMP/t3"
+          git init -q
+          git remote add origin https://github.com/MusiCode1/t3code
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git fetch -q --depth 1 --filter=blob:none origin 73d11e099ea469a4b041d52295228441670bc6a2
+          git checkout -q FETCH_HEAD
+          git apply "$RUNNER_TEMP/experiments/t3-server-run/t3.patch"
+          npm i -g --prefix "$RUNNER_TEMP/pnpm12" pnpm@12.26.0 >/dev/null
+          export PATH="$RUNNER_TEMP/pnpm12/bin:$PATH"
+          pnpm install --frozen-lockfile --filter 't3...' | tail -10
+          python3 "$RUNNER_TEMP/t3-compare/prepare.py"
+          sha256sum apps/server/src/scriptcServe.ts packages/contracts/src/environmentHttp.ts | tee "$RUNNER_TEMP/results/input.txt"
+          cd apps/server/node_modules/effect
+          find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | tee -a "$RUNNER_TEMP/results/input.txt"
+          grep -q '^a102e7d04059de5555e73580bdafe9ce4e68195126a60283ad453132f00798ab ' "$RUNNER_TEMP/results/input.txt"
+      - name: Collect diagnostics
+        run: bash "$RUNNER_TEMP/t3-compare/build.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: t3-${{ matrix.compiler }}
+          path: ${{ runner.temp }}/results
